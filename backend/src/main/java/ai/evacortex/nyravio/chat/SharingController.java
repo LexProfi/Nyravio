@@ -39,6 +39,15 @@ public class SharingController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.state(c.tenantId(), c.subject(), id));
     }
 
+    @PostMapping("/threads/{id}/share/review")
+    public ResponseEntity<PublicationSnapshots.Review> review(@PathVariable String id, @RequestParam String publicationId,
+            @RequestParam long revision, @RequestParam(defaultValue = "false") boolean includeCanvas,
+            HttpServletRequest request) {
+        var c = claims(request);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.review(c.tenantId(),
+                c.subject(), id, publicationId, revision, includeCanvas));
+    }
+
     @PostMapping("/threads/{id}/share")
     public ResponseEntity<SharingService.State> change(@PathVariable String id,
             @RequestParam(defaultValue = "CREATE") SharingService.Action action,
@@ -46,11 +55,16 @@ public class SharingController {
             @RequestParam(defaultValue = "false") boolean includeCanvas,
             @RequestParam(required = false) Long revision, HttpServletRequest request) {
         var c = claims(request);
+        if (request.getParameterMap().entrySet().stream().anyMatch(e -> e.getValue().length != 1
+                || !java.util.Set.of("action", "revision", "expiresInHours", "publicationId", "includeCanvas").contains(e.getKey()))
+                || request.getParameter("includeCanvas") != null && action != SharingService.Action.CREATE
+                && action != SharingService.Action.UPDATE) throw new IllegalArgumentException("Unexpected parameters");
         String[] raw = request.getParameterValues("expiresInHours");
         if (raw != null && (raw.length != 1 || !raw[0].matches("[1-9][0-9]{0,3}")))
             throw new IllegalArgumentException("Invalid expiry in hours");
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.change(c.tenantId(), c.subject(),
-                id, action, raw == null ? null : Integer.valueOf(raw[0]), publicationId, revision, includeCanvas));
+                id, action, raw == null ? null : Integer.valueOf(raw[0]), publicationId, revision, includeCanvas,
+                request.getHeader("X-Snapshot-Review")));
     }
 
     @DeleteMapping("/threads/{id}/share")

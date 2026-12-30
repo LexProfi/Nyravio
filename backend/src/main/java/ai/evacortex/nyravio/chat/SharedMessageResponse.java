@@ -36,5 +36,10 @@ public record SharedMessageResponse(
                 .replace("[Document source]()", "Document source");
     }
 
+    SharedMessageResponse filtered() {
+        return new SharedMessageResponse(role, publicText(content), finishReason, createdAt, reactions,
+                canvases.stream().map(c -> new Canvas(publicText(c.title()), c.version(), publicText(c.content()))).toList());
+    }
+
     public record Canvas(String title, int version, String content) {}
 }

@@ -40,7 +40,9 @@ public class SharingService {
     private static final String CLEAR = "update chat_threads set share_id=null, publication_id=null,"
             + " share_ciphertext=null, share_expires_at=null, share_expired=false ";
     private final JdbcTemplate db;
+    private final SharingAudit withdrawals;
     private final AuditService audit;
+    private final java.time.Clock clock;
     private final AdminConfigEncryption encryption;
     private final ProjectAccessPolicy projects;
     private final ChatProperties settings;
@@ -48,10 +50,13 @@ public class SharingService {
     private final ai.evacortex.nyravio.tenant.TenantBinding binding;
     private final String sharedLock;
 
-    SharingService(JdbcTemplate db, AuditService audit, AdminConfigEncryption encryption,
+    SharingService(JdbcTemplate db, AuditService audit, SharingAudit withdrawals,
+                   org.springframework.beans.factory.ObjectProvider<java.time.Clock> clocks, AdminConfigEncryption encryption,
                    ProjectAccessPolicy projects, ChatProperties settings, PublicationSnapshots snapshots,
                    ai.evacortex.nyravio.tenant.TenantBinding binding,
                    jakarta.persistence.EntityManagerFactory factory) {
+        this.withdrawals = withdrawals;
+        this.clock = clocks.getIfAvailable(java.time.Clock::systemUTC);
         this.binding = binding;
         var dialect = factory.unwrap(org.hibernate.engine.spi.SessionFactoryImplementor.class)
                 .getJdbcServices().getDialect();
@@ -72,6 +77,9 @@ public class SharingService {
     public enum Action { CREATE, UPDATE, RENEW, REISSUE }
     private record Link(String tenant, String owner, String id, String project, String publication,
                         Instant expires, String cipher, boolean expired) {
+        PublicationSnapshots.Scope scope() {
+            return new PublicationSnapshots.Scope(tenant, id, owner, project);
+        }
         @Override public String toString() { return "Publication[" + publication + "]"; }
     }
 
@@ -95,8 +103,10 @@ public class SharingService {
                 + "where id=? and status='ACTIVE' and share_revision=?", enabled, hours, tenant, revision) != 1)
             throw new ConflictException("Sharing settings changed. Reload before saving.");
         if (!enabled) terminate(tenant, null, null, actor);
-        audit.recordRequired(AuditEntry.builder(tenant, AuditAction.SHARING_POLICY_CHANGED, AuditResourceType.SETTING)
-                .resourceId("sharing").actorId(actor).details("{\"enabled\":" + enabled + ",\"hours\":" + hours + "}").build());
+        var change = AuditEntry.builder(tenant, AuditAction.SHARING_POLICY_CHANGED, AuditResourceType.SETTING)
+                .resourceId("sharing").actorId(actor).details("{\"enabled\":" + enabled + ",\"hours\":" + hours + "}").build();
+        if (enabled) audit.recordRequired(change);
+        else withdrawals.withdrawal(change);
         return policy(tenant);
     }
 
@@ -120,7 +130,7 @@ public class SharingService {
         if (links.isEmpty()) return;
 
         for (var link : links) {
-            if (active(link, Instant.now())) event(link, AuditAction.THREAD_SHARE_DISABLED, actor, null);
+            if (active(link, clock.instant())) event(link, AuditAction.THREAD_SHARE_DISABLED, actor, null);
         }
         db.update("delete from chat_publications where thread_id in (select id from chat_threads " + where + ")", args);
         db.update(CLEAR + where, args);
@@ -170,9 +180,13 @@ public class SharingService {
     }
 
     private void event(Link link, AuditAction action, String actor, String address) {
-        audit.recordRequired(AuditEntry.builder(link.tenant(), action, AuditResourceType.THREAD)
+        var entry = AuditEntry.builder(link.tenant(), action, AuditResourceType.THREAD)
                 .resourceId(link.id()).actorId(actor).sourceAddress(address)
-                .details("{\"publicationId\":\"" + UUID.fromString(link.publication()) + "\"}").build());
+                .details("{\"publicationId\":\"" + UUID.fromString(link.publication()) + "\"}").build();
+        switch (action) {
+            case THREAD_SHARE_REVOKED, THREAD_SHARE_DISABLED, THREAD_SHARE_EXPIRED -> withdrawals.withdrawal(entry);
+            default -> audit.recordRequired(entry);
+        }
     }
 
     private String credential(Link link) {
@@ -184,7 +198,7 @@ public class SharingService {
         var policy = policy(tenant);
         if (!ownerEnabled(tenant, owner)) throw new ThreadNotFoundException();
         var link = owned(tenant, owner, thread);
-        var now = Instant.now();
+        var now = clock.instant();
         boolean active = active(link, now);
         boolean allowed = permitted(policy, link);
         String status = !allowed ? "disabled" : link.publication() == null ? "none" : active ? "active" : "expired";
@@ -200,9 +214,10 @@ public class SharingService {
 
     public State change(String tenant, String owner, String thread, Action action, Integer requested,
                         String expected, Long revision, boolean includeCanvas) {
-        if (requested != null) validate(requested);
-        if (action == Action.UPDATE && requested != null) throw new IllegalArgumentException("Unexpected lifetime");
-        var policy = policy(tenant);
+        return change(tenant, owner, thread, action, requested, expected, revision, includeCanvas, null);
+    }
+
+    private Link authorized(String tenant, String owner, String thread, Policy policy, Long revision) {
         if (!ownerEnabled(tenant, owner)) throw new ThreadNotFoundException();
         var candidate = links("where tenant_id=? and owner_id=? and id=?", tenant, owner, thread)
                 .stream().findFirst().orElseThrow(ThreadNotFoundException::new);
@@ -212,28 +227,69 @@ public class SharingService {
         if (!permitted(policy, old)) throw new ForbiddenOperationException("Sharing is disabled");
         if (revision != null && policy.revision() != revision)
             throw new ConflictException("Sharing policy changed");
-        var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        return old;
+    }
+
+    public PublicationSnapshots.Review review(String tenant, String owner, String thread,
+                                              String expected, long revision, boolean canvas) {
+        var policy = policy(tenant);
+        var link = authorized(tenant, owner, thread, policy, revision);
+        if (!active(link, clock.instant()) || !link.publication().equals(expected))
+            throw new ConflictException("Publication changed or expired");
+        return snapshots.review(link.scope(), snapshots.prepare(link.scope(), canvas), expected,
+                revision, link.expires(), canvas);
+    }
+
+    public State change(String tenant, String owner, String thread, Action action, Integer requested,
+                        String expected, Long revision, boolean includeCanvas, String confirmation) {
+        if (requested != null) validate(requested);
+        var policy = policy(tenant);
+        var old = authorized(tenant, owner, thread, policy, revision);
+        if ((action == Action.UPDATE || action == Action.REISSUE) && requested != null
+                || (action == Action.RENEW || action == Action.REISSUE) && includeCanvas
+                || action != Action.UPDATE && confirmation != null || action == Action.CREATE && expected != null)
+            throw new IllegalArgumentException("Incompatible publication parameters");
+        var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         boolean live = active(old, now);
         if (action == Action.CREATE ? live : !live || !old.publication().equals(expected))
             throw new ConflictException("Publication changed or expired");
-        if (action == Action.CREATE || action == Action.UPDATE)
-            snapshots.capture(tenant, thread, includeCanvas, now);
-        if (action == Action.UPDATE) {
-            event(old, AuditAction.THREAD_SHARE_UPDATED, owner, null);
-            return state(tenant, owner, thread);
+        if (action == Action.CREATE || action == Action.UPDATE) {
+            var candidate = snapshots.prepare(old.scope(), includeCanvas);
+            if (action == Action.UPDATE) {
+                if (revision == null || confirmation == null || !confirmation.matches("[a-f0-9]{64}"))
+                    throw new ConflictException("Review the snapshot before updating");
+                var reviewed = snapshots.review(old.scope(), candidate, expected, revision, old.expires(), includeCanvas);
+                if (!MessageDigest.isEqual(reviewed.confirmation().getBytes(StandardCharsets.US_ASCII),
+                        confirmation.getBytes(StandardCharsets.US_ASCII)) || !clock.instant().isBefore(old.expires()))
+                    throw new ConflictException("Publication changed. Review the snapshot again");
+            }
+            snapshots.save(tenant, thread, includeCanvas, now, candidate);
+            if (action == Action.UPDATE) {
+                event(old, AuditAction.THREAD_SHARE_UPDATED, owner, null);
+                return state(tenant, owner, thread);
+            }
         }
         int hours = requested == null ? policy.defaultHours() : requested;
         boolean renew = action == Action.RENEW;
-        Instant expires = (renew ? old.expires() : now).plus(Duration.ofHours(hours));
+        Instant expires = action == Action.REISSUE ? old.expires()
+                : (renew ? old.expires() : now).plus(Duration.ofHours(hours));
         if (expires.isAfter(now.plus(Duration.ofHours(MAX_HOURS))))
             throw new IllegalArgumentException("Remaining lifetime cannot exceed 365 days");
         String key = renew ? credential(old) : UUID.randomUUID().toString();
         String publication = renew ? old.publication() : UUID.randomUUID().toString();
-        db.update("update chat_threads set share_id=?,publication_id=?,share_ciphertext=?,"
+        if (renew) {
+            db.update("update chat_threads set share_expires_at=? where tenant_id=? and id=?",
+                    Timestamp.from(expires), tenant, thread);
+        } else db.update("update chat_threads set share_id=?,publication_id=?,share_ciphertext=?,"
                 + "share_expires_at=?,share_expired=false where tenant_id=? and id=?",
                 digest(key), publication, encryption.encrypt(key), Timestamp.from(expires), tenant, thread);
         if (action == Action.REISSUE) event(old, AuditAction.THREAD_SHARE_REVOKED, owner, null);
-        event(new Link(tenant, owner, thread, old.project(), publication, expires, null, false), switch (action) {
+        var issued = new Link(tenant, owner, thread, old.project(), publication, expires, null, false);
+        if (action == Action.REISSUE) {
+            audit.recordRequired(AuditEntry.builder(tenant, AuditAction.THREAD_SHARE_REISSUED, AuditResourceType.THREAD)
+                    .actorId(owner).resourceId(thread).details("{\"publicationId\":\"" + publication
+                            + "\",\"previousPublicationId\":\"" + UUID.fromString(old.publication()) + "\"}").build());
+        } else event(issued, switch (action) {
             case UPDATE -> throw new IllegalStateException();
             case CREATE -> AuditAction.THREAD_SHARED;
             case RENEW -> AuditAction.THREAD_SHARE_RENEWED;
@@ -250,14 +306,14 @@ public class SharingService {
         String where = "where tenant_id=? and owner_id=? and id in ("
                 + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ") order by id for update";
         for (var link : links(where, params.toArray())) {
-            if (active(link, Instant.now())) event(link, AuditAction.THREAD_SHARE_REVOKED, owner, null);
+            if (active(link, clock.instant())) event(link, AuditAction.THREAD_SHARE_REVOKED, owner, null);
         }
     }
 
     public void revoke(String tenant, String owner, String thread) {
         var old = owned(tenant, owner, thread);
         if (old.publication() == null) return;
-        if (active(old, Instant.now())) event(old, AuditAction.THREAD_SHARE_REVOKED, owner, null);
+        if (active(old, clock.instant())) event(old, AuditAction.THREAD_SHARE_REVOKED, owner, null);
         snapshots.remove(tenant, thread);
         db.update(CLEAR + "where tenant_id=? and id=?", tenant, thread);
     }
@@ -271,14 +327,16 @@ public class SharingService {
         TenantContext.set(tenant);
         var policy = policy(tenant);
         lockMembership(link);
-        if (!ownerEnabled(tenant, link.owner()) || !permitted(policy, link) || !active(link, Instant.now()))
+        if (!ownerEnabled(tenant, link.owner()) || !permitted(policy, link) || !active(link, clock.instant()))
             throw new ThreadNotFoundException();
         var current = links("where tenant_id=? and id=? and share_id=?" + sharedLock, tenant, link.id(), digest(key))
                 .stream().findFirst().orElseThrow(ThreadNotFoundException::new);
         if (!java.util.Objects.equals(current.project(), link.project()) || current.expired()
-                || !Instant.now().isBefore(current.expires())) throw new ThreadNotFoundException();
+                || !clock.instant().isBefore(current.expires())) throw new ThreadNotFoundException();
+        var result = projection.apply(snapshots.load(current.scope(), current.expires()));
+        if (!clock.instant().isBefore(current.expires())) throw new ThreadNotFoundException();
         event(current, AuditAction.THREAD_SHARE_READ, null, address);
-        return projection.apply(snapshots.load(tenant, link.id(), current.expires()));
+        return result;
     }
 
     private static String digest(String value) {

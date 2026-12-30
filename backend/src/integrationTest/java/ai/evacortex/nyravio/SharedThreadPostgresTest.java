@@ -53,6 +53,7 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
     @Autowired UserRepository users;
     @Autowired ObjectMapper mapper;
 
+    private static final java.util.concurrent.atomic.AtomicInteger CLIENTS = new java.util.concurrent.atomic.AtomicInteger();
     private final String tenant = "share-" + UUID.randomUUID();
     private final MockHttpServletRequest request = new MockHttpServletRequest();
     private String owner;
@@ -116,6 +117,7 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
 
     @BeforeEach
     void setUp() {
+        request.setRemoteAddr("2001:db8::" + Integer.toHexString(CLIENTS.incrementAndGet()));
         TenantContext.set(tenant);
         owner = createOwner(tenant);
         var chat = new ChatThread(tenant, owner, "Public title", null, null, null);
@@ -161,6 +163,7 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         assertThat(TenantContext.get()).isEqualTo(tenant);
         assertThat(page.getTotalElements()).isEqualTo(2);
         assertThat(page.getContent()).extracting(SharedMessageResponse::content).containsExactly("Question");
+        request.addHeader("X-Snapshot-Time", published.updatedAt().toString());
         var second = shared.getSharedMessages(key, PageRequest.of(1, 1), request).getBody();
         assertThat(second.getContent()).singleElement().satisfies(answer -> {
             assertThat(mapper.writeValueAsString(answer)).doesNotContain(first.getId(), last.getId(), thread);
@@ -267,6 +270,7 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
                 new AttachmentInfo(two.getId(), "second.txt", 42, "text/plain"));
         assertThat(mapper.writeValueAsString(result)).doesNotContain("attachments", "first.txt", "second.txt", "private/", "storagePath", owner);
         assertThat(result.reactions()).extracting(SharedReactionResponse::emoji).containsExactly("👍");
+        request.addHeader("X-Snapshot-Time", shared.getSharedThread(key, request).getBody().updatedAt().toString());
         var next = shared.getSharedMessages(key, PageRequest.of(1, 1), request).getBody().getContent().getFirst();
         assertThat(mapper.writeValueAsString(next)).doesNotContain("attachments");
         assertThat(next.reactions()).isEmpty();
@@ -324,7 +328,7 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         var next = sharing.change(tenant, owner, thread, SharingService.Action.RENEW, 2, old.publicationId(), 1L);
         assertThat(key.equals(next.shareId())).isTrue();
         assertThat(next.expiresAt()).isEqualTo(old.expiresAt().plus(Duration.ofHours(2)));
-        var replacement = sharing.change(tenant, owner, thread, SharingService.Action.REISSUE, 1, next.publicationId(), 1L);
+        var replacement = sharing.change(tenant, owner, thread, SharingService.Action.REISSUE, null, next.publicationId(), 1L);
         inaccessible(key);
         assertThat(replacement.publicationId()).isNotEqualTo(next.publicationId());
         assertThat(replacement.shareId().equals(sharing.state(tenant, owner, thread).shareId())).isTrue();
@@ -377,7 +381,7 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         assertThat(race(create, create)).isOne();
         for (var action : java.util.List.of(SharingService.Action.RENEW, SharingService.Action.REISSUE)) {
             var previous = sharing.state(tenant, owner, thread);
-            race(() -> sharing.change(tenant, owner, thread, action, 1, previous.publicationId(), null),
+            race(() -> sharing.change(tenant, owner, thread, action, action == SharingService.Action.RENEW ? 1 : null, previous.publicationId(), null),
                     () -> sharing.revoke(tenant, owner, thread));
             inaccessible(previous.shareId());
             assertThat(sharing.state(tenant, owner, thread).status()).isEqualTo("none");
@@ -431,7 +435,7 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         jdbc.execute("alter table audit_log add constraint " + constraint
                 + " check (action <> 'THREAD_SHARE_REISSUED' or tenant_id <> '" + tenant + "')");
         try {
-            assertThatThrownBy(() -> sharing.change(tenant, owner, thread, SharingService.Action.REISSUE, 1, id, null))
+            assertThatThrownBy(() -> sharing.change(tenant, owner, thread, SharingService.Action.REISSUE, null, id, null))
                     .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
             assertThat(key.equals(sharing.state(tenant, owner, thread).shareId())).isTrue();
         } finally {
@@ -464,13 +468,15 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         edit.setVersion(2);
         artifacts.save(edit);
         for (var action : java.util.List.of(SharingService.Action.RENEW, SharingService.Action.REISSUE)) {
-            link = sharing.change(tenant, owner, thread, action, 1, link.publicationId(), null);
+            link = sharing.change(tenant, owner, thread, action, action == SharingService.Action.RENEW ? 1 : null, link.publicationId(), null);
             var frozen = shared.view(link.shareId(), PageRequest.of(0, 50), request).getBody().content();
             assertThat(frozen).extracting(SharedMessageResponse::content).containsExactly("Question", "Original");
             assertThat(frozen.getLast().canvases().getFirst().content()).isEqualTo("Initial plan");
         }
+        var review = sharing.review(tenant, owner, thread, link.publicationId(), 0, true);
+        assertThat(review.changes()).extracting(PublicationSnapshots.Change::status).containsExactly("Changed","Added","Removed");
         var updated = sharing.change(tenant, owner, thread, SharingService.Action.UPDATE, null,
-                link.publicationId(), null, true);
+                link.publicationId(), 0L, true, review.confirmation());
         assertThat(updated.shareId().equals(link.shareId())).isTrue();
         assertThat(updated.expiresAt()).isEqualTo(link.expiresAt());
         var view = shared.view(link.shareId(), PageRequest.of(0, 50), request).getBody().content();
@@ -484,5 +490,124 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         sharing.revoke(tenant, owner, thread);
         assertThat(jdbc.queryForObject("select count(*) from chat_publications where thread_id=?", Integer.class, thread))
                 .isZero();
+    }
+    @Test
+    void cancelledStaleAndReplayedReviewsCannotPublishUnreviewedChanges() {
+        var first = question();
+        var key = publish(owner, 12);
+        var active = sharing.state(tenant, owner, thread);
+        String id = active.publicationId();
+        first.setContent("Revised");
+        records.save(first);
+        var review = sharing.review(tenant, owner, thread, id, 0, false);
+        assertThat(review.changes().getFirst().before().content()).isEqualTo("Question");
+        assertThat(review.changes().getFirst().after().content()).isEqualTo("Revised");
+        assertThat(shared.view(key, PageRequest.of(0, 1), request).getBody().content().getFirst().content())
+                .isEqualTo("Question");
+        question();
+        assertThatThrownBy(() -> sharing.change(tenant, owner, thread, SharingService.Action.UPDATE,
+                null, id, 0L, false, review.confirmation())).isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        var next = sharing.review(tenant, owner, thread, id, 0, false);
+        request.addHeader("X-Snapshot-Time", active.snapshot().capturedAt().toString());
+        var result = sharing.change(tenant, owner, thread, SharingService.Action.UPDATE,
+                null, id, 0L, false, next.confirmation());
+        assertThat(result.expiresAt()).isEqualTo(active.expiresAt());
+        assertThatThrownBy(() -> shared.view(key, PageRequest.of(1, 1), request))
+                .isInstanceOf(ThreadNotFoundException.class);
+        assertThatThrownBy(() -> sharing.change(tenant, owner, thread, SharingService.Action.UPDATE,
+                null, id, 0L, false, next.confirmation())).isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        assertThatThrownBy(() -> sharing.change(tenant, owner, thread, SharingService.Action.UPDATE,
+                null, id, 0L, false)).isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+    }
+
+    @Test
+    void reissuePreservesTheExactDeadlineWithAnHourLeft() {
+        var now = Instant.parse("2031-03-30T00:30:00Z");
+        var oldClock = org.springframework.test.util.ReflectionTestUtils.getField(sharing, "clock");
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(sharing, "clock",
+                    java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));
+            var key = publish(owner, 1);
+            var active = sharing.state(tenant, owner, thread);
+            assertThatThrownBy(() -> sharing.change(tenant, owner, thread, SharingService.Action.REISSUE,
+                    12, active.publicationId(), 0L)).isInstanceOf(IllegalArgumentException.class);
+            var changed = sharing.change(tenant, owner, thread, SharingService.Action.REISSUE,
+                    null, active.publicationId(), 0L);
+            assertThat(changed.expiresAt()).isEqualTo(now.plusSeconds(3600));
+            assertThat(changed.snapshot()).isEqualTo(active.snapshot());
+            inaccessible(key);
+            shared.getSharedThread(changed.shareId(), request);
+            org.springframework.test.util.ReflectionTestUtils.setField(sharing, "clock",
+                    java.time.Clock.fixed(changed.expiresAt(), java.time.ZoneOffset.UTC));
+            inaccessible(changed.shareId());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(sharing, "clock", oldClock);
+        }
+    }
+
+    @Autowired ai.evacortex.nyravio.audit.SharingAudit recovery;
+
+    @Test
+    void auditOutageDoesNotReverseWithdrawalAndRecoveryIsIdempotent() {
+        String key = publish(owner, 1);
+        String constraint = "reject_" + UUID.randomUUID().toString().replace("-", "");
+        jdbc.execute("alter table audit_log add constraint " + constraint
+                + " check (action <> 'THREAD_SHARE_REVOKED' or tenant_id <> '" + tenant + "')");
+        try {
+            sharing.revoke(tenant, owner, thread);
+            inaccessible(key);
+            assertThat(jdbc.queryForObject("select count(*) from sharing_audit_pending where tenant_id=?",
+                    Integer.class, tenant)).isOne();
+        } finally {
+            jdbc.execute("alter table audit_log drop constraint " + constraint);
+        }
+        recovery.recover(tenant);
+        recovery.recover(tenant);
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where tenant_id=? and action='THREAD_SHARE_REVOKED'",
+                Integer.class, tenant)).isOne();
+        inaccessible(key);
+    }
+
+    @Test
+    void pendingGenerationBlocksCaptureAndMissingCanvasCannotResolveToANewerVersion() {
+        var answer = new ChatMessage(thread, tenant, MessageRole.ASSISTANT, "Draft", "text");
+        answer.setActiveGeneration(true);
+        records.save(answer);
+        assertThatThrownBy(() -> publish(owner, 1)).isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        answer.setActiveGeneration(false);
+        records.save(answer);
+        var artifact = new ai.evacortex.nyravio.artifact.Artifact(thread, tenant, UUID.randomUUID().toString(),
+                "formatted_document", owner);
+        artifact.setContent("First");
+        artifact.setMessageId(answer.getId());
+        artifact.setVersion(1);
+        artifacts.save(artifact);
+        var active = sharing.change(tenant, owner, thread, SharingService.Action.CREATE, 1, null, null, true);
+        var newer = new ai.evacortex.nyravio.artifact.Artifact(thread, tenant, artifact.getArtifactId(),
+                "formatted_document", owner);
+        newer.setMessageId(answer.getId());
+        newer.setVersion(2);
+        newer.setContent("Private");
+        artifacts.save(newer);
+        artifacts.delete(artifact);
+        inaccessible(active.shareId());
+    }
+    @Test
+    void tenantShutdownDoesNotBlockOrExtendIndependentPublications() {
+        var primary = publish(owner, null);
+        var other = "other-" + UUID.randomUUID();
+        TenantContext.set(other);
+        var member = createOwner(other);
+        var chat = threads.save(new ChatThread(other, member, "Other", null, null, null));
+        sharing.configure(other, member, true, 3, 0);
+        var link = sharing.change(other, member, chat.getId(), SharingService.Action.CREATE, null, null, 1L);
+        assertThat(link.expiresAt()).isEqualTo(link.serverTime().plusSeconds(10800));
+        TenantContext.set(tenant);
+        sharing.configure(tenant, owner, false, 168, 0);
+        sharing.configure(tenant, owner, true, 168, 1);
+        inaccessible(primary);
+        TenantContext.set(other);
+        assertThat(shared.getSharedThread(link.shareId(), request).getBody().title()).isEqualTo("Other");
+        sharing.revoke(other, member, chat.getId());
     }
 }

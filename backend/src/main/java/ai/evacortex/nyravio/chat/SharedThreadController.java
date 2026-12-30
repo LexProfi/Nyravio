@@ -43,7 +43,7 @@ public class SharedThreadController {
     public ResponseEntity<View> view(@RequestHeader(value = "X-Share-Key", required = false) String key,
                                     Pageable pageable, HttpServletRequest request) {
         return response(resolve(key, request, thread -> {
-            var page = page(thread, pageable);
+            var page = page(thread, pageable, request);
             return new View(thread.thread(), page.getContent(), page.hasNext());
         }));
     }
@@ -58,7 +58,7 @@ public class SharedThreadController {
     public ResponseEntity<Page<SharedMessageResponse>> getSharedMessages(
             @RequestHeader(value = "X-Share-Key", required = false) String key, Pageable pageable,
             HttpServletRequest request) {
-        return response(resolve(key, request, thread -> page(thread, pageable)));
+        return response(resolve(key, request, thread -> page(thread, pageable, request)));
     }
 
     private <T> T resolve(String key, HttpServletRequest request, java.util.function.Function<PublicationSnapshots.Published, T> projection) {
@@ -71,7 +71,9 @@ public class SharedThreadController {
                 .header("Referrer-Policy", "no-referrer").body(body);
     }
 
-    private Page<SharedMessageResponse> page(PublicationSnapshots.Published snapshot, Pageable pageable) {
+    private Page<SharedMessageResponse> page(PublicationSnapshots.Published snapshot, Pageable pageable, HttpServletRequest request) {
+        if (pageable.getPageNumber() > 0 && !snapshot.thread().updatedAt().toString()
+                .equals(request.getHeader("X-Snapshot-Time"))) throw new ThreadNotFoundException();
         var order = pageable.getSort().getOrderFor("createdAt");
         var list = snapshot.messages();
         if (order != null && order.isDescending()) list = list.reversed();
