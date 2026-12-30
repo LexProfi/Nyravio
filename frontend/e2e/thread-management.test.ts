@@ -377,8 +377,11 @@ test('share link is current in the open dialog and survives reopening', async ({
 	const confirm = page.getByRole('button', { name: 'Confirm update' });
 	await confirm.click();
 	await expect(page.getByText(/Update not confirmed/)).toBeVisible();
+	const canvas = page.getByLabel('Include Canvas source as read-only text');
+	await expect(canvas).toBeEnabled();
+	await expect(canvas).not.toBeChecked();
 	stale = false;
-	await page.getByLabel('Include Canvas source as read-only text').check();
+	await canvas.check();
 	const update = page.waitForRequest((r) => r.url().includes('action=UPDATE'));
 	await page.getByRole('button', { name: 'Update snapshot' }).click();
 	await confirm.click();
