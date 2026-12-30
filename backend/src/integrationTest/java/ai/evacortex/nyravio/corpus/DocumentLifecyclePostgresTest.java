@@ -208,6 +208,45 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Test
+    void failedVerificationAndRollbackLeaveTheEntireGroupAvailableForOneConcurrentRemoval() throws Exception {
+        var owner = participant("USER");
+        var project = projects.save(new Project(tenant, owner, "Project", null)).getId();
+        var fact = indexedFact("private", project);
+        var token = unavailable.review(tenant, user).confirmation();
+        doThrow(new IllegalStateException("membership failure")).when(members)
+                .findAllByProjectIdInAndUserIdIn(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        assertThatThrownBy(() -> unavailable.forget(tenant, user, token)).hasMessageContaining("membership failure");
+        org.mockito.Mockito.reset(members);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            assertThat(unavailable.forget(tenant, user, token)).isOne();
+            status.setRollbackOnly();
+        });
+        assertThat(factVectors.existsById(fact.getId())).isTrue();
+        assertThat(unavailable.review(tenant, user).count()).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from memory_operation_outcomes where tenant_id = ?",
+                Integer.class, tenant)).isZero();
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.Callable<Integer> remove = () -> {
+            TenantContext.set(tenant);
+            try {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return unavailable.forget(tenant, user, token);
+            } finally {
+                TenantContext.clear();
+            }
+        };
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var left = executor.submit(remove);
+            var right = executor.submit(remove);
+            assertThat(left.get(15, java.util.concurrent.TimeUnit.SECONDS)).isOne();
+            assertThat(right.get(15, java.util.concurrent.TimeUnit.SECONDS)).isOne();
+        }
+        assertThat(factVectors.existsById(fact.getId())).isFalse();
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where tenant_id = ? and action = 'FACT_BATCH_FORGOTTEN'",
+                Integer.class, tenant)).isOne();
+    }
+
+    @Test
     void confirmationBindsOwnerMembershipAndVersionsAndReplaysOnlyTheOriginalOutcome() {
         var owner = participant("USER");
         var a = projects.save(new Project(tenant, owner, "A", null)).getId();

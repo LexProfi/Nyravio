@@ -15,7 +15,9 @@ Before each model request, including tool continuations, the server checks known
 
 ## Personal memory
 
-In **Memory → Unavailable project memories**, review creation dates and forget individual memories from projects you can no longer access. This view omits project details and memory text. Forgetting does not restore membership.
+**Memory → Unavailable project memories** shows one total for your memories from projects you can no longer access. Those memories stay out of recall while access is unavailable. Choose **Forget all**, review the count and confirm to forget that group permanently. Cancelling leaves your memories unchanged. If permissions or records change, review the group again. Forgetting does not restore membership.
+
+Upgrade the client and server together. `GET /api/memory/facts/unavailable` returns a count and an opaque confirmation when the count is positive. It no longer returns a page of records. Within ten minutes, send that confirmation as `{"confirmation":"…"}` to `POST /api/memory/facts/unavailable/forget` after user confirmation. Retry a lost response with the same value. A successful retry returns the original forgotten count. HTTP 409 requires a fresh review and confirmation.
 
 ## Archive and deletion
 

@@ -65,8 +65,8 @@
 			return;
 		}
 		busy = false;
-		await load();
 		memoryChanged(false);
+		await load();
 	}
 </script>
 
