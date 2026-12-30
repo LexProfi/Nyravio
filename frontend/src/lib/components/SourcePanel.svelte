@@ -335,7 +335,7 @@
 				{/if}
 				{#if actions.length}
 					<h4>Activity</h4>
-					{#if actions.length > 1}<p>Completion order · Actions may overlap.</p>{/if}
+					{#if actions.length > 1}<p>Actions may overlap.</p>{/if}
 					<ul>
 						{#each actions as a, i (i)}
 							{@const action = describeAction(a)}
@@ -359,7 +359,8 @@
 								>
 								<span
 									>{action.label}{#if a.outcome !== 'completed'}
-										· {action.outcome}{/if}</span
+										· {action.outcome}{/if}{#if a.afterPrefix}
+										<small>After saved text</small>{/if}</span
 								>
 								{#if action.duration}<time>{action.duration}</time>{/if}
 							</li>

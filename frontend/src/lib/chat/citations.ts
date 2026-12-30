@@ -128,3 +128,11 @@ export function searchNotice(proof?: import('./types.ts').ResponseProvenance) {
 		(successful ? ' Other searches returned results.' : '')
 	);
 }
+
+/** Keep signed document locators out of plain-text drafts and clipboard exports. */
+export function plainPartial(text: string) {
+	return text.replace(
+		/\[Document source\]\(\/api\/corpora\/citations\/[A-Za-z0-9_.-]+\)?/g,
+		'[Document source]'
+	);
+}

@@ -98,7 +98,8 @@ export interface ResponseProvenance {
 	activity: {
 		operation: string;
 		outcome: string;
-		round: number;
+		afterPrefix?: boolean;
+		round: number | null;
 		durationMs: number | null;
 		found: number;
 	}[];
