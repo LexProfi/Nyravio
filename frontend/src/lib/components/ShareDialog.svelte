@@ -53,6 +53,7 @@
 	let hours = $state<number | undefined>();
 	let now = $state(0);
 	let generation = 0;
+	const dialogThreadId = $derived(open ? thread?.id : null);
 	let copyTimeout: ReturnType<typeof setTimeout> | undefined;
 	const remaining = $derived(
 		publication?.expiresAt
@@ -80,7 +81,7 @@
 		copied = false;
 	}
 	$effect(() => {
-		const id = open ? thread?.id : null;
+		const id = dialogThreadId;
 		const ticket = ++generation;
 		review = undefined;
 		notice = '';
