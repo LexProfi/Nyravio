@@ -45,4 +45,14 @@ public interface ProjectRepository extends JpaRepository<Project, String> {
             @Param("tenantId") String tenantId,
             @Param("userId") String userId,
             Pageable pageable);
+
+    @Query("""
+            select p from Project p where p.tenantId=:tenant and p.archived=true
+              and (p.ownerId=:user or exists (select m from ProjectMember m where m.projectId=p.id and m.userId=:user))
+            order by p.updatedAt desc, p.id
+            """)
+    Page<Project> archived(@Param("tenant") String tenant, @Param("user") String user, Pageable pageable);
+
+    Page<Project> findByTenantIdAndArchivedTrueAndDeletionRequestedTrueOrderByUpdatedAtAscIdAsc(
+            String tenantId, Pageable pageable);
 }

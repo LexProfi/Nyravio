@@ -1375,4 +1375,15 @@ public class PersonalMemoryService {
             case NO_CHANGE -> new MemoryOperationResult.NoChange();
         };
     }
+
+    public record UnavailableFact(String id, int version, java.time.Instant createdAt) {}
+
+    @Transactional(readOnly = true)
+    public Page<UnavailableFact> unavailable(String tenant, String user, Pageable page) {
+        var visible = UserFactSpecifications.accessibleProjects(resolveAccessibleProjectIds(tenant, user));
+        var owned = UserFactSpecifications.base(tenant, user).and(Specification.not(visible));
+        var fixed = PageRequest.of(page.getPageNumber(), capPageSize(page).getPageSize(),
+                Sort.by("createdAt", "id").descending());
+        return repository.findAll(owned, fixed).map(f -> new UnavailableFact(f.getId(), f.getVersion(), f.getCreatedAt()));
+    }
 }

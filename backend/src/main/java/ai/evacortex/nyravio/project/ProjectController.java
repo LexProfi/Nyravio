@@ -178,4 +178,18 @@ public class ProjectController {
     private TokenClaims requireClaims(HttpServletRequest request) {
         return (TokenClaims) request.getAttribute("tokenClaims");
     }
+
+    @GetMapping("/archived")
+    public ResponseEntity<Page<ProjectService.Listing>> archived(Pageable page, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return ResponseEntity.ok(projectService.archived(claims.tenantId(), claims.subject(), page));
+    }
+
+    @GetMapping("/deletion-requests")
+    public ResponseEntity<Page<ProjectService.Listing>> deletionRequests(Pageable page, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return ResponseEntity.ok(projectService.pendingDeletion(claims.tenantId(), claims.subject(), claims.role(), page));
+    }
 }

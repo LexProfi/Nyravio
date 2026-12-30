@@ -619,9 +619,7 @@ public class CorpusService {
     @Transactional
     public void setProjectUse(String tenant, String owner, String project, String corpusId, boolean allow) {
         advisoryLockService.acquireLock("corpus_doc", corpusId);
-        var corpus = corpusRepository.findByIdAndTenantId(corpusId, tenant)
-                .filter(c -> c.getScope() == CorpusScope.USER_PRIVATE && owner.equals(c.getOwnerId()))
-                .orElseThrow(() -> new EntityNotFoundException("Collection", corpusId));
+        var corpus = personalCollection(tenant, owner, corpusId);
         if (allow && (!corpus.isEnabled() || !projectAccessPolicy.canCreateThread(tenant, owner, project))) {
             throw new ForbiddenOperationException("Project unavailable");
         }
@@ -699,5 +697,17 @@ public class CorpusService {
             size = DEFAULT_PAGE_SIZE;
         }
         return PageRequest.of(pageable.getPageNumber(), size);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ProjectGrantView> grants(String tenant, String owner, String corpusId, Pageable page) {
+        personalCollection(tenant, owner, corpusId);
+        return corpusBindingRepository.grants(tenant, owner, corpusId, capPageSize(page));
+    }
+
+    private Corpus personalCollection(String tenant, String owner, String corpusId) {
+        return corpusRepository.findByIdAndTenantId(corpusId, tenant)
+                .filter(c -> c.getScope() == CorpusScope.USER_PRIVATE && owner.equals(c.getOwnerId()))
+                .orElseThrow(() -> new EntityNotFoundException("Collection", corpusId));
     }
 }

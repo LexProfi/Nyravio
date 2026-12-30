@@ -173,8 +173,7 @@ public class ProjectService {
     public void deleteProject(String id, String tenantId, String actorId, Role role) {
         requireAdmin(role);
         Project project = lockProject(id, tenantId);
-        if (!project.isArchived() || !project.isDeletionRequested() || userRepository.findById(actorId)
-                .filter(u -> u.isEnabled() && tenantId.equals(u.getTenantId()) && isAdmin(u.getRole())).isEmpty()) {
+        if (!project.isArchived() || !project.isDeletionRequested() || !currentAdmin(tenantId, actorId)) {
             throw new ProjectNotFoundException();
         }
         references.release(project);
@@ -339,5 +338,31 @@ public class ProjectService {
             }
         }
         return sb.toString();
+    }
+
+    private boolean currentAdmin(String tenant, String user) {
+        return userRepository.findById(user)
+                .filter(u -> u.isEnabled() && tenant.equals(u.getTenantId()) && isAdmin(u.getRole())).isPresent();
+    }
+
+    public record Listing(String id, String name, boolean archived, boolean deletionRequested) {
+        static Listing from(Project project) {
+            return new Listing(project.getId(), project.getName(), project.isArchived(), project.isDeletionRequested());
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Listing> archived(String tenant, String user, Pageable pageable) {
+        return projectRepository.archived(tenant, user, capPageSize(pageable)).map(Listing::from);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Listing> pendingDeletion(String tenant, String user, Role role, Pageable pageable) {
+        requireAdmin(role);
+        if (!currentAdmin(tenant, user)) {
+            throw new ProjectNotFoundException();
+        }
+        return projectRepository.findByTenantIdAndArchivedTrueAndDeletionRequestedTrueOrderByUpdatedAtAscIdAsc(
+                tenant, capPageSize(pageable)).map(Listing::from);
     }
 }

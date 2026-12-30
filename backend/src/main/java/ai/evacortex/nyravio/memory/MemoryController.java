@@ -320,4 +320,13 @@ public class MemoryController {
     private TokenClaims requireClaims(HttpServletRequest request) {
         return (TokenClaims) request.getAttribute("tokenClaims");
     }
+
+    @GetMapping("/facts/unavailable")
+    public ResponseEntity<?> unavailable(Pageable page, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        var policy = operationPolicy.checkListView(claims.tenantId());
+        if (!policy.allowed()) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        return ResponseEntity.ok(memoryService.unavailable(claims.tenantId(), claims.subject(), page));
+    }
 }

@@ -33,6 +33,8 @@ import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.context.ContextEnginePipelineStage;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.memory.MemoryFactVectorRepository;
 import ai.evacortex.nyravio.memory.MemoryVectorService;
@@ -163,6 +165,47 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         return fact;
     }
 
+    @Autowired private ai.evacortex.nyravio.memory.PersonalMemoryService memory;
+
+    @Test
+    void archivedGrantCanBeWithdrawnAndUnavailableFactsExposeOnlyRemovalHandles() {
+        var page = org.springframework.data.domain.PageRequest.of(0, 10);
+        String owner = participant("USER");
+        String admin = participant("ADMIN");
+        String id = projects.save(new Project(tenant, owner, "Expedition", null)).getId();
+        var membership = members.save(new ProjectMember(id, user));
+        var personal = privateCorpus();
+        var fact = indexedFact("Classified forecast", id);
+        indexedFact("Independent", null);
+        corpusService.createBinding(tenant, user, Role.USER, id, personal.getId());
+        corpusService.setProjectUse(tenant, user, id, personal.getId(), true);
+        projectService.requestDeletion(id, tenant, owner);
+        personal.setEnabled(false);
+        corpora.saveAndFlush(personal);
+        assertThat(projectService.archived(tenant, user, page)).extracting(ProjectService.Listing::id).containsExactly(id);
+        assertThat(projectService.archived(tenant, admin, page)).isEmpty();
+        assertThat(projectService.pendingDeletion(tenant, admin, Role.ADMIN, page)).hasSize(1);
+        assertThatThrownBy(() -> projectService.pendingDeletion(tenant, user, Role.USER, page))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(corpusService.grants(tenant, user, personal.getId(), page))
+                .extracting(ProjectGrantView::getId).containsExactly(id);
+        assertThatThrownBy(() -> corpusService.grants(tenant, owner, personal.getId(), page))
+                .isInstanceOf(ai.evacortex.nyravio.error.EntityNotFoundException.class);
+        corpusService.setProjectUse(tenant, user, id, personal.getId(), false);
+        projectService.restoreProject(id, tenant, owner);
+        personal.setEnabled(true);
+        corpora.saveAndFlush(personal);
+        assertThat(projectService.pendingDeletion(tenant, admin, Role.ADMIN, page)).isEmpty();
+        assertThat(corpusService.grants(tenant, user, personal.getId(), page)).isEmpty();
+        assertThat(memory.unavailable(tenant, user, page)).isEmpty();
+        members.delete(membership);
+        var hidden = memory.unavailable(tenant, user, page).getContent();
+        assertThat(hidden).hasSize(1);
+        assertThat(hidden.getFirst().id()).isEqualTo(fact.getId());
+        assertThat(objectMapper.writeValueAsString(hidden)).doesNotContain("Classified", id, "Independent");
+        assertThat(memory.unavailable(tenant, admin, page)).isEmpty();
+    }
+
     @Test
     void hardDeleteWithdrawsProjectContentWithoutPromotingItToPersonalScope() {
         String id = projects.save(new Project(tenant, user, "Project", null)).getId();
@@ -230,6 +273,9 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         var restored = corpora.findById(corpus.getId()).orElseThrow();
         assertThat(restored.getProjectId()).isEqualTo(id);
         assertThat(restored.getScope()).isEqualTo(CorpusScope.PROJECT_PRIVATE);
+        org.mockito.Mockito.reset(members);
+        projectService.deleteProject(id, tenant, admin, Role.SYSTEM_ADMIN);
+        assertThat(projects.existsById(id)).isFalse();
     }
 
     @Test
@@ -286,6 +332,87 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         assertThat(citations.open(token, tenant, user)).isEmpty();
         assertThat(citations.sources(tenant, user, null, refs)).isEmpty();
     }
+    @Autowired private ai.evacortex.nyravio.llm.ManagedConversationHistoryService managed;
+    @Autowired private ai.evacortex.nyravio.chat.MessageRepository chatMessages;
+    @Autowired private ai.evacortex.nyravio.artifact.ArtifactService canvas;
+
+    @Test
+    void recheckDerivedHistoryAtTheWireBoundary() throws Exception {
+        verifyDerivedWithdrawal(null);
+    }
+
+    @Test
+    void recheckSelectedCanvasAtTheWireBoundary() throws Exception {
+        verifyDerivedWithdrawal("2");
+    }
+
+    @Test
+    void recheckHistoricalCanvasAtTheWireBoundary() throws Exception {
+        verifyDerivedWithdrawal("1");
+    }
+
+    private void verifyDerivedWithdrawal(String version) throws Exception {
+        String reader = participant("USER");
+        String target = projects.save(new Project(tenant, reader, "Expedition", null)).getId();
+        members.save(new ProjectMember(target, user));
+        Corpus source = privateCorpus();
+        String marker = "GLACIER-539";
+        var chunk = indexedDocument(source, marker, "test-embedding-v1", vector);
+        chunk.setSourceProvenance("edition", 0);
+        chunks.saveAndFlush(chunk);
+        corpusService.createBinding(tenant, user, Role.USER, target, source.getId());
+        corpusService.setProjectUse(tenant, user, target, source.getId(), true);
+        var thread = threads.save(new ChatThread(tenant, reader, "Notes", target, null, null));
+        String id = thread.getId();
+        var question = chatMessages.save(new ChatMessage(id, tenant, MessageRole.USER, "question", "text"));
+        var answer = new ChatMessage(id, tenant, MessageRole.ASSISTANT, version == null ? marker : "Done", "text");
+        answer.setParentMessageId(question.getId());
+        answer.setMetadata(objectMapper.writeValueAsString(java.util.Map.of("privateReferences",
+                new ai.evacortex.nyravio.llm.ResponseProvenance.References(target,
+                        List.of(new ai.evacortex.nyravio.llm.ResponseProvenance.Document(
+                                chunk.getId(), "edition", 7, List.of(1), true)), List.of()))));
+        chatMessages.save(answer);
+        thread.setActiveHeadMessageId(answer.getId());
+        threads.saveAndFlush(thread);
+        String handle = UUID.randomUUID().toString();
+        if (version != null) {
+            var base = canvas.saveGenerated(id, tenant, reader, answer.getId(), handle,
+                    "notes", "formatted_document", "Notes", "markdown", marker);
+            canvas.saveEdit(base, reader, marker + " revised");
+        }
+        var entries = managed.prepareTurn(id, tenant, reader, "continue", UUID.randomUUID().toString(),
+                null, null, answer.getId(), List.of(), version == null ? null : handle, version).messages();
+        var route = new ProviderRoute(null, tenant, "derived");
+        var pipeline = new PromptPipeline(List.of(contextStage, new DocumentEvidenceDispatchStage(search, modeResolver)));
+        var request = new ChatCompletionRequest("provider-model", entries, true, null, null, null, null, null, null,
+                new RequestMetadata(reader, target, "derived", Role.USER), java.util.Map.of());
+        var assembled = pipeline.applyPreDispatch(request, route);
+        var adapter = new OpenAiAdapter(objectMapper);
+        var captured = new java.util.ArrayList<String>();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                captured.add(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        server.start();
+        try (var http = java.net.http.HttpClient.newHttpClient()) {
+            for (var payload : List.of(assembled, assembled, request)) {
+                var wire = adapter.translateRequest(pipeline.validateFinalRequest(payload, route), route);
+                http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:"
+                                + server.getAddress().getPort())).POST(java.net.http.HttpRequest.BodyPublishers.ofString(wire))
+                        .build(), java.net.http.HttpResponse.BodyHandlers.discarding());
+                if (captured.size() == 1) corpusService.setProjectUse(tenant, user, target, source.getId(), false);
+            }
+        } finally {
+            server.stop(0);
+        }
+        assertThat(captured.getFirst()).contains(marker);
+        assertThat(captured.subList(1, captured.size())).allSatisfy(body ->
+                assertThat(body).contains("continue").doesNotContain(marker));
+    }
+
 
     @Test
     void finalDispatchDropsAlreadySelectedEvidenceWhenAnotherTransactionWithdrawsConsent() throws Exception {
