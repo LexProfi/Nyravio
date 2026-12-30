@@ -45,7 +45,7 @@ import org.springframework.stereotype.Service;
  * dispatcher creates a pending approval via {@link #requestApproval}.
  * This returns a {@link CompletableFuture} that blocks until the
  * user submits a decision through the REST endpoint, or until the
- * approval times out (120 seconds).
+ * approval reaches the earlier of the configured timeout and the request deadline.
  *
  * <p>Thread safety: all operations use {@link ConcurrentHashMap}
  * with atomic compute operations. No external synchronization needed.
@@ -263,16 +263,16 @@ public class ToolApprovalService {
 
         pending.put(approvalId, entry);
 
-        future.completeOnTimeout(ApprovalDecision.EXPIRED,
-                        Math.max(0, java.time.Duration.between(Instant.now(), expires).toMillis() + 1),
-                        TimeUnit.MILLISECONDS)
-                .whenComplete((decision, ex) -> {
-                    if (ex != null || decision == ApprovalDecision.EXPIRED) {
-                        if (pending.remove(approvalId, entry)) {
-                            pendingCount.decrementAndGet();
-                        }
-                    }
-                });
+        // A replica may already have committed a decision near the deadline.
+        // Only the durable transition may resolve that race when a store is present.
+        if (durable == null) {
+            future.completeOnTimeout(ApprovalDecision.EXPIRED,
+                            Math.max(0, java.time.Duration.between(Instant.now(), expires).toMillis() + 1),
+                            TimeUnit.MILLISECONDS)
+                    .whenComplete((decision, ex) -> {
+                        if (pending.remove(approvalId, entry)) pendingCount.decrementAndGet();
+                    });
+        }
 
         log.info("Approval requested: approvalId={}, tool={}, "
                 + "user={}", approvalId,
@@ -301,55 +301,18 @@ public class ToolApprovalService {
         PendingApproval approval = pending.get(approvalId);
         ApprovalRequest source;
         if (durable != null) {
-            // Verify immutable connection identity BEFORE accepting a late
-            // approval; an endpoint/credential replacement must not inherit
-            // a previous request's trust or execute a newly named tool.
             if (decision.decision() == ApprovalDecision.APPROVED) {
-                DurableToolApprovals.Row pendingRow = durable.get(approvalId);
-                if (pendingRow != null && pendingRow.personal()
-                        && callerUserId.equals(pendingRow.user())
-                        && callerTenantId.equals(pendingRow.tenant())) {
-                    String prefix = ToolNameRouter.parse(pendingRow.tool()).serverPrefix();
-                    String serverName = PersonalToolRegistry.extractServerName(prefix);
-                    String current = personalRegistry != null
-                            ? personalRegistry.fingerprint(
-                                    pendingRow.tenant(), pendingRow.user(), serverName)
-                                    .orElse(null)
-                            : null;
-                    if (pendingRow.connectionFingerprint() == null
-                            || !pendingRow.connectionFingerprint().equals(current)) {
-                        durable.cancel(approvalId);
-                        throw new IllegalStateException(
-                                "MCP connection changed; approval was cancelled");
-                    }
-                }
-            }
-            if (decision.decision() == ApprovalDecision.APPROVED) {
-                DurableToolApprovals.Row pendingRow = durable.get(approvalId);
-                if (pendingRow != null && !pendingRow.personal()
-                        && pendingRow.connectionFingerprint() != null
-                        && callerUserId.equals(pendingRow.user())
-                        && callerTenantId.equals(pendingRow.tenant())) {
-                    String prefix = ToolNameRouter.parse(
-                            pendingRow.tool()).serverPrefix();
-                    String current = sharedToolPolicy == null ? null
-                            : sharedToolPolicy.fingerprint(
-                                    pendingRow.tenant(), pendingRow.user(), prefix)
-                                    .orElse(null);
-                    if (!pendingRow.connectionFingerprint().equals(current)) {
-                        durable.cancel(approvalId);
-                        throw new IllegalStateException(
-                                "Shared MCP connection changed; approval cancelled");
-                    }
-                }
-            }
-            if (decision.trustLevelGrant() != null) {
                 var row = durable.get(approvalId);
-                if (decision.decision() != ApprovalDecision.APPROVED || row == null || !row.personal()
-                        || decision.trustLevelGrant() == TrustLevel.ASK
-                        || !trustService.permits(decision.trustLevelGrant())) {
+                if (row == null || !callerUserId.equals(row.user()) || !callerTenantId.equals(row.tenant())) {
+                    throw new ai.evacortex.nyravio.error.EntityNotFoundException("Approval", approvalId);
+                }
+                verifyTarget(row);
+                var grant = decision.trustLevelGrant();
+                if (grant != null && (!row.personal() || grant == TrustLevel.ASK || !trustService.permits(grant))) {
                     throw new IllegalArgumentException("Trust grant unavailable for this approval");
                 }
+            } else if (decision.trustLevelGrant() != null) {
+                throw new IllegalArgumentException("Only approval can grant trust");
             }
             // DB CAS is the only authoritative decision across replicas.
             DurableToolApprovals.Row row = durable.decide(
@@ -424,6 +387,24 @@ public class ToolApprovalService {
                 + "decision={}, trustGrant={}",
                 approvalId, decision.decision(),
                 decision.trustLevelGrant());
+    }
+
+    private void verifyTarget(DurableToolApprovals.Row row) {
+        if (!row.personal() && row.connectionFingerprint() == null) return;
+        String prefix = ToolNameRouter.parse(row.tool()).serverPrefix();
+        String current;
+        if (row.personal()) {
+            current = personalRegistry == null ? null : personalRegistry.fingerprint(
+                    row.tenant(), row.user(), PersonalToolRegistry.extractServerName(prefix)).orElse(null);
+        } else {
+            current = sharedToolPolicy == null ? null : sharedToolPolicy.fingerprint(
+                    row.tenant(), row.user(), prefix).orElse(null);
+        }
+        if (current == null || !current.equals(row.connectionFingerprint())) {
+            durable.cancel(row.id());
+            throw new ai.evacortex.nyravio.error.ConflictException(
+                    "MCP connection changed. Approval cancelled.");
+        }
     }
 
     public void cancelApproval(String approvalId) {
@@ -557,7 +538,7 @@ public class ToolApprovalService {
     public Status status(String id, String tenant, String user) {
         var row = durable.get(id);
         if (row == null || !row.tenant().equals(tenant) || !row.user().equals(user)) {
-            throw new IllegalArgumentException("Approval unavailable");
+            throw new ai.evacortex.nyravio.error.EntityNotFoundException("Approval", id);
         }
         long now = System.currentTimeMillis();
         String state = "PENDING".equals(row.state()) && row.expires().toEpochMilli() <= now

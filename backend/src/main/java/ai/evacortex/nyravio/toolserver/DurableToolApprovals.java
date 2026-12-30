@@ -5,6 +5,7 @@
  */
 package ai.evacortex.nyravio.toolserver;
 
+import ai.evacortex.nyravio.error.EntityNotFoundException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -68,9 +69,8 @@ public class DurableToolApprovals {
         }
         return tx.execute(status -> {
             Row row = get(id, true);
-            if (row == null) throw new IllegalArgumentException("Approval not found");
-            if (!row.user().equals(user) || !row.tenant().equals(tenant)) {
-                throw new IllegalStateException("Caller does not own approval");
+            if (row == null || !row.user().equals(user) || !row.tenant().equals(tenant)) {
+                throw new EntityNotFoundException("Approval", id);
             }
             if (decision == ApprovalDecision.CANCELLED && "CANCELLED".equals(row.state())) {
                 return row;
