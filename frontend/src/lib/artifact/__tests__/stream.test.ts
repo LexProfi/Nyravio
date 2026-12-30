@@ -124,3 +124,48 @@ it('keeps a newer comparison open when an earlier version fails', async () => {
 	await store.startDiff('one', 1, 3);
 	expect(store.diffLoadFailed).toBe(false);
 });
+
+it('waits for metadata, accepts a metadata-only event and keeps stopped markup out of the cache', () => {
+	const event = {
+		id: 'new',
+		title: undefined,
+		language: undefined,
+		contentDelta: undefined,
+		version: undefined
+	};
+	store.handleArtifactEvent('thread', { ...event, contentDelta: '<main>' });
+	expect(store.getCurrentThreadArtifacts('thread')[0].type).toBeNull();
+	store.handleArtifactEvent('thread', {
+		...event,
+		type: 'interactive_component',
+		language: 'html'
+	});
+	store.handleArtifactEvent('thread', { ...event, contentDelta: 'body' });
+	expect(store.getCurrentThreadArtifacts('thread')[0]).toMatchObject({
+		type: 'interactive_component',
+		language: 'html',
+		content: '<main>body'
+	});
+	store.discardStreamingArtifacts('thread', true);
+	expect(store.getActiveArtifactContent()).toBeNull();
+	expect(store.interrupted?.content).toBe('<main>body');
+	expect(store.activeStreaming).toBe(false);
+	emit('new', 'standalone');
+	expect(store.interrupted).toBeNull();
+	expect(store.getActiveArtifactContent()).toBe('standalone');
+});
+
+it('does not present a completed stream as a saved page when the catalogue omits it', async () => {
+	store.handleArtifactEvent('thread', {
+		id: 'missing',
+		type: 'document',
+		language: 'html',
+		title: 'Draft',
+		contentDelta: '<main>Unsaved</main>',
+		version: 'complete'
+	});
+	await store.finalizeStreamingArtifacts('thread');
+	expect(store.interrupted?.content).toBe('<main>Unsaved</main>');
+	expect(store.activeArtifactId).toBe('one');
+	expect(store.getActiveArtifactContent()).toBeNull();
+});

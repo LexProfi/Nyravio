@@ -13,17 +13,22 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <script lang="ts">
+	import GenerationMask from '../GenerationMask.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import type { ArtifactFile } from '#lib/artifact/types.ts';
-	import { SANDBOX_RUNTIME_URL, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
+	import { SANDBOX_RUNTIME_URL, buildSandboxHtml } from '#lib/artifact/sandbox-html.ts';
 
 	let {
+		onsettled,
 		entryFile,
 		files,
+		webPage = false,
 		dark = false
 	}: {
+		onsettled?: () => void;
 		entryFile: ArtifactFile;
 		files: ArtifactFile[];
+		webPage?: boolean;
 		dark?: boolean;
 	} = $props();
 
@@ -35,20 +40,7 @@
 	let sandboxReady = $state(false);
 	let initSent = $state(false);
 
-	// Build the HTML for the sandbox. For fragments, wrap in a document.
-	// For full HTML, pass as-is — the sandbox runtime handles theme/render.
-	// File references are resolved inside the sandbox (R4-11 resource isolation).
-	const sandboxHtml = $derived.by(() => {
-		const theme = dark ? 'dark' : 'light';
-		const bgColor = dark ? '#1a1a2e' : '#ffffff';
-		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
-		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(entryFile.content);
-
-		if (isFullHtml) {
-			return entryFile.content;
-		}
-		return wrapFragmentHtml(entryFile.content, theme, bgColor, textColor);
-	});
+	const sandboxHtml = $derived(buildSandboxHtml(entryFile.content, dark, webPage));
 
 	// Build files map for the sandbox runtime to resolve references.
 	// Each file is indexed under its canonical project-relative key (no
@@ -70,8 +62,9 @@
 	// the entry file, since CSS/JS dependencies are resolved inside the
 	// sandbox. Tracking both path and content ensures rename, add, remove
 	// and content edits all trigger a fresh render cycle.
-	$effect(() => {
+	$effect.pre(() => {
 		void entryFile.path;
+		void webPage;
 		for (const f of files) {
 			void f.path;
 			void f.content;
@@ -83,7 +76,7 @@
 		iframeCrashed = false;
 	});
 
-	const sandboxUrl = $derived(`${SANDBOX_RUNTIME_URL}?r=${renderKey}`);
+	const sandboxUrl = $derived(renderKey && `${SANDBOX_RUNTIME_URL}?r=${renderKey}`);
 
 	function sendContentToSandbox() {
 		if (!previewFrame?.contentWindow || !sandboxHtml) return;
@@ -119,8 +112,9 @@
 			initSent = true;
 			sendContentToSandbox();
 		} else if (e.data.type === 'nyravio:rendered') {
-			if (e.data.generation !== renderKey) return;
+			if (!initSent || iframeCrashed || e.data.generation !== renderKey) return;
 			iframeLoaded = true;
+			onsettled?.();
 			iframeCrashed = false;
 		}
 	}
@@ -132,6 +126,7 @@
 
 	// Crash detection: if iframe hasn't loaded within 5s
 	$effect(() => {
+		void renderKey;
 		if (iframeLoaded) {
 			if (crashTimer) clearTimeout(crashTimer);
 			return;
@@ -140,6 +135,7 @@
 		crashTimer = setTimeout(() => {
 			if (!iframeLoaded) {
 				iframeCrashed = true;
+				onsettled?.();
 			}
 		}, 5000);
 
@@ -166,16 +162,11 @@
 </script>
 
 <div class="file-preview-frame">
-	{#if !iframeLoaded && !iframeCrashed}
-		<div class="preview-loading" aria-label="Loading preview" aria-busy="true">
-			<div class="shimmer" style="width: 80%"></div>
-			<div class="shimmer" style="width: 60%"></div>
-			<div class="shimmer" style="width: 70%"></div>
-		</div>
+	{#if !iframeLoaded && !iframeCrashed && !onsettled}
+		<GenerationMask label="Building preview" />
 	{/if}
-
 	{#if iframeCrashed}
-		<div class="preview-crashed">
+		<div class="preview-crashed" role="alert">
 			<svg
 				width="24"
 				height="24"
@@ -223,37 +214,6 @@
 		border: none;
 	}
 
-	.preview-loading {
-		position: absolute;
-		inset: 0;
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-4);
-	}
-
-	.shimmer {
-		height: 16px;
-		border-radius: var(--radius-sm);
-		background: linear-gradient(
-			90deg,
-			var(--color-state-hover-bg) 25%,
-			var(--color-surface-elevated) 50%,
-			var(--color-state-hover-bg) 75%
-		);
-		background-size: 200% 100%;
-		animation: shimmer 1.5s ease-in-out infinite;
-	}
-
-	@keyframes shimmer {
-		0% {
-			background-position: 200% 0;
-		}
-		100% {
-			background-position: -200% 0;
-		}
-	}
-
 	.preview-crashed {
 		display: flex;
 		flex-direction: column;
@@ -268,11 +228,5 @@
 		font-size: var(--font-size-sm);
 		text-align: center;
 		max-width: 300px;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.shimmer {
-			animation: none;
-		}
 	}
 </style>

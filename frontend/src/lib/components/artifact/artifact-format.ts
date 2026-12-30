@@ -82,6 +82,14 @@ const formats: Record<string, { label: string; extension: string; mime?: string 
 	vector_graphic: { label: 'graphic', extension: '.svg', mime: 'image/svg+xml;charset=utf-8' }
 };
 
+// This only controls progressive display. It never authorizes an active preview.
+export function progressiveSource(type: string | null, language: string | null, source: string) {
+	if (!source.trimStart()) return false;
+	if (type === 'code' || type === 'formatted_document' || type === 'rich_document') return true;
+	if (type !== 'document') return false;
+	return !/^(?:html|text\/html|xhtml)$/i.test(language?.trim() ?? '') && !/^\s*</.test(source);
+}
+
 // A page or app may fall back to a less powerful renderer.
 // Never interpret a code sample or a Markdown artifact as a web page.
 export function artifactPresentation(

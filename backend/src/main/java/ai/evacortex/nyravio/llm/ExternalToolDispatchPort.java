@@ -58,10 +58,25 @@ public interface ExternalToolDispatchPort {
 
     enum TrustDecision { ASK, SESSION, ALWAYS }
 
-    enum ApprovalOutcome { APPROVED, REJECTED, CANCELLED }
+    enum ApprovalOutcome {
+        APPROVED, REJECTED, EXPIRED, CANCELLED;
+
+        public String message() {
+            return switch (this) {
+                case REJECTED -> "Tool execution was rejected by user";
+                case EXPIRED -> "Tool approval expired";
+                case APPROVED, CANCELLED -> "Tool execution was cancelled";
+            };
+        }
+    }
 
     record PendingApproval(String approvalId,
-                           CompletableFuture<ApprovalOutcome> future) {}
+                           CompletableFuture<ApprovalOutcome> future,
+                           java.time.Instant expiresAt, String trustCeiling) {
+        public PendingApproval(String id, CompletableFuture<ApprovalOutcome> future) {
+            this(id, future, null, "ASK");
+        }
+    }
 
     interface ToolClient {
         CompletableFuture<RichToolOutput> callTool(String localName,

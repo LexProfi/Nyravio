@@ -798,8 +798,9 @@ test('registered task model generates the persisted title and live suggestions',
 	const model = await (
 		await api('models', 'POST', registration('Task model', 'task-model', 0))
 	).json();
-	const settings = (enabled: boolean) =>
+	const settings = async (enabled: boolean) =>
 		api('admin/config/background-tasks', 'PUT', {
+			expectedVersion: (await (await api('admin/config/background-tasks')).json()).version,
 			value: {
 				autoTitlingEnabled: enabled,
 				followUpSuggestionsEnabled: enabled,

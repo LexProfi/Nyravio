@@ -33,7 +33,7 @@ import { memoryChanged, memoryOutcome } from '#lib/memory/outcome.ts';
 import { mergeToolCallDelta } from './tool-call-deltas.ts';
 import { createArtifactStore } from '#lib/artifact/store.svelte.ts';
 import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
-import { submitApprovalDecision } from '#lib/personalToolServers/approvalApi.ts';
+import { confirmDecision } from '#lib/personalToolServers/confirmDecision.ts';
 import { cancelAgentTask as cancelAgentTaskApi } from '#lib/agent/api.ts';
 import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 import type { StreamingErrorInfo } from '#lib/errors/types.ts';
@@ -1152,7 +1152,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 		onError(error: Error) {
 			if (finalized || revision !== run.streamRevision || !guard.isValid()) return;
 			finalized = true;
-			run.artifacts.discardStreamingArtifacts(capturedThreadId);
+			run.artifacts.discardStreamingArtifacts(capturedThreadId, true);
 			if (!run.pendingStop && run.artifacts.hasArtifacts)
 				void run.artifacts.loadArtifacts(capturedThreadId);
 			run.unseenError = true;
@@ -1334,7 +1334,7 @@ function stopStreaming(): void {
 		const requestId = run.activeManagedRequestId;
 		const threadId = activeThreadId;
 		if (threadId) {
-			run.artifacts.discardStreamingArtifacts(threadId);
+			run.artifacts.discardStreamingArtifacts(threadId, true);
 		}
 		run.streamingContent = '';
 		run.streamingThinking = '';
@@ -1900,17 +1900,15 @@ async function decide(
 	const revision = run.streamRevision;
 	approval.submitting = true;
 	approval.decisionError = undefined;
-	try {
-		await submitApprovalDecision(approvalId, decision, trust);
-	} catch {
-		if (revision === run.streamRevision) {
-			approval.submitting = false;
-			approval.decisionError = 'Decision not confirmed. Try again.';
-		}
+	const result = await confirmDecision(approval, decision, trust);
+	if (revision !== run.streamRevision || !run.pendingApprovals.includes(approval)) return;
+	if (result === 'unknown') {
+		approval.submitting = false;
+		approval.decisionError = 'Decision not confirmed. Try again.';
 		return;
 	}
-	if (revision !== run.streamRevision || !run.pendingApprovals.includes(approval)) return;
 	run.pendingApprovals = run.pendingApprovals.filter((a) => a.approvalId !== approvalId);
+	if (result === 'resolved') return;
 	const tc = run.streamingToolCalls.findLast((t) => t.id === approval.toolCallId);
 	if (!tc || tc.status !== 'awaiting_approval') return;
 	tc.status = decision === 'APPROVED' ? 'running' : 'failed';

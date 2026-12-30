@@ -83,6 +83,7 @@ public class ExternalToolDispatchAdapter implements ExternalToolDispatchPort {
     @Override
     public Optional<String> personalFingerprint(String tenantId, String userId,
                                                 String personalServerName) {
+        if (!configService.isEnabled()) return Optional.empty();
         return personalToolRegistry.fingerprint(tenantId, userId,
                 personalServerName);
     }
@@ -115,14 +116,16 @@ public class ExternalToolDispatchAdapter implements ExternalToolDispatchPort {
                 info.arguments(), info.serverDisplayName(),
                 info.personal(), info.connectionFingerprint());
         ToolApprovalService.PendingApprovalHandle handle =
-                approvalService.requestApproval(request);
+                approvalService.requestApproval(request, info.expiresAt());
         CompletableFuture<ApprovalOutcome> future =
                 handle.future().thenApply(decision -> switch (decision) {
                     case APPROVED -> ApprovalOutcome.APPROVED;
                     case REJECTED -> ApprovalOutcome.REJECTED;
+                    case EXPIRED -> ApprovalOutcome.EXPIRED;
                     case CANCELLED -> ApprovalOutcome.CANCELLED;
                 });
-        return new PendingApproval(handle.approvalId(), future);
+        return new PendingApproval(handle.approvalId(), future, handle.expiresAt(),
+                info.personal() ? trustService.ceiling().name() : "ASK");
     }
 
     @Override

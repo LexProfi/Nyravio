@@ -5,6 +5,7 @@
  */
 package ai.evacortex.nyravio.toolserver;
 
+import ai.evacortex.nyravio.error.EntityNotFoundException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -31,7 +32,8 @@ public class DurableToolApprovals {
             return switch (state) {
                 case "APPROVED" -> ApprovalDecision.APPROVED;
                 case "REJECTED" -> ApprovalDecision.REJECTED;
-                case "CANCELLED", "EXPIRED" -> ApprovalDecision.CANCELLED;
+                case "EXPIRED" -> ApprovalDecision.EXPIRED;
+                case "CANCELLED" -> ApprovalDecision.CANCELLED;
                 default -> null;
             };
         }
@@ -62,14 +64,16 @@ public class DurableToolApprovals {
 
     public Row decide(String id, String tenant, String user, ApprovalDecision decision) {
         Objects.requireNonNull(tenant, "Tenant must not be null");
-        if (decision != ApprovalDecision.APPROVED && decision != ApprovalDecision.REJECTED) {
-            throw new IllegalArgumentException("Decision must be approved or rejected");
+        if (decision == null || decision == ApprovalDecision.EXPIRED) {
+            throw new IllegalArgumentException("Invalid approval decision");
         }
         return tx.execute(status -> {
-            Row row = get(id);
-            if (row == null) throw new IllegalArgumentException("Approval not found");
-            if (!row.user().equals(user) || !row.tenant().equals(tenant)) {
-                throw new IllegalStateException("Caller does not own approval");
+            Row row = get(id, true);
+            if (row == null || !row.user().equals(user) || !row.tenant().equals(tenant)) {
+                throw new EntityNotFoundException("Approval", id);
+            }
+            if (decision == ApprovalDecision.CANCELLED && "CANCELLED".equals(row.state())) {
+                return row;
             }
             if (!"PENDING".equals(row.state())) {
                 throw new IllegalArgumentException("Approval already resolved");
@@ -98,10 +102,14 @@ public class DurableToolApprovals {
     }
 
     public Row get(String id) {
+        return get(id, false);
+    }
+
+    private Row get(String id, boolean lock) {
         List<Row> rows = jdbc.query(
                 "SELECT id,tenant_id,user_id,conversation_id,tool_name,personal,status,"
                         + "expires_at,connection_fingerprint "
-                        + "FROM tool_approval_requests WHERE id=?",
+                        + "FROM tool_approval_requests WHERE id=?" + (lock ? " FOR UPDATE" : ""),
                 (rs, i) -> {
                     java.sql.Timestamp ts = rs.getTimestamp(8);
                     return new Row(rs.getString(1), rs.getString(2), rs.getString(3),
@@ -132,6 +140,7 @@ public class DurableToolApprovals {
                         ApprovalDecision value = switch (state) {
                             case "APPROVED" -> ApprovalDecision.APPROVED;
                             case "REJECTED" -> ApprovalDecision.REJECTED;
+                            case "EXPIRED" -> ApprovalDecision.EXPIRED;
                             default -> ApprovalDecision.CANCELLED;
                         };
                         resolved.put(rs.getString(1), value);

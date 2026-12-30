@@ -31,6 +31,7 @@ function makeApproval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest
 		arguments: '{"to":"user@example.com","subject":"Hello"}',
 		serverName: 'Gmail',
 		isPersonal: true,
+		trustCeiling: 'ALWAYS',
 		...overrides
 	};
 }
@@ -53,6 +54,19 @@ function renderPanel(approval: ApprovalRequest = makeApproval()) {
 const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
 describe('ToolApprovalPanel', () => {
+	it('restricts choices to policy and disables an expired decision', async () => {
+		const { onapprove, unmount } = renderPanel(makeApproval({ trustCeiling: 'SESSION' }));
+		await click('Permission duration');
+		expect(screen.queryByLabelText('Always allow')).toBeNull();
+		expect(screen.getByLabelText('Allow for this conversation')).toBeTruthy();
+		expect(onapprove).not.toHaveBeenCalled();
+		unmount();
+		renderPanel(makeApproval({ trustCeiling: 'ASK', expiresAt: Date.now() - 1000 }));
+		expect(screen.queryByRole('button', { name: 'Permission duration' })).toBeNull();
+		expect(screen.getByRole('timer').textContent).toContain('expired');
+		expect((button('Allow once') as HTMLButtonElement).disabled).toBe(true);
+	});
+
 	it('identifies a personal service and recipients without raw parameters', async () => {
 		const request = makeApproval({
 			arguments:
@@ -237,4 +251,53 @@ describe('ToolApprovalPanel', () => {
 		await click('Cancel all');
 		expect(oncancelall).toHaveBeenCalledOnce();
 	});
+});
+
+it('offers cancellation without expanding the only visible decision', async () => {
+	const { oncancelall, onreject } = renderPanel();
+	await click('Cancel all');
+	expect(oncancelall).toHaveBeenCalledOnce();
+	expect(onreject).not.toHaveBeenCalled();
+});
+it('drops a selected grant on policy changes and ignores stale status responses', async () => {
+	const api = await import('#lib/personalToolServers/approvalApi.ts');
+	const { eventStore } = await import('#lib/events/store.svelte.ts');
+	const now = Date.now();
+	const state = {
+		serverTime: now,
+		expiresAt: now + 24000,
+		state: 'PENDING',
+		ceiling: 'ALWAYS' as const
+	};
+	const status = vi.spyOn(api, 'approvalStatus').mockResolvedValue(state);
+	let invalidate: () => void = () => {};
+	const subscribe = vi.spyOn(eventStore, 'subscribe').mockImplementation((name, callback) => {
+		if (name === 'tools.policy_changed')
+			invalidate = () => callback({ id: '1', type: name, timestamp: '', payload: {} });
+		return () => {};
+	});
+	try {
+		const { onapprove } = renderPanel(makeApproval({ expiresAt: state.expiresAt }));
+		await click('Permission duration');
+		await fireEvent.click(screen.getByLabelText('Always allow'));
+		let release!: (value: typeof state) => void;
+		status
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						release = resolve;
+					})
+			)
+			.mockResolvedValue({ ...state, ceiling: 'ASK' });
+		await fireEvent.focus(window);
+		invalidate();
+		release(state);
+		await screen.findByRole('button', { name: 'Allow once' });
+		expect(screen.queryByLabelText('Always allow')).toBeNull();
+		expect(screen.queryByLabelText('Permission duration')).toBeNull();
+		expect(onapprove).not.toHaveBeenCalled();
+	} finally {
+		status.mockRestore();
+		subscribe.mockRestore();
+	}
 });

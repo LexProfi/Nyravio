@@ -44,7 +44,7 @@ const FULL_CONFIG = {
 		enabled: true,
 		provider: 'brave',
 		resultCount: 10,
-		credential: 'env:BRAVE_KEY',
+		credential: { $secret: 'redacted' },
 		selfHostedUrl: null,
 		timeoutSeconds: 20,
 		maxQueryLength: 500,
@@ -75,7 +75,7 @@ describe('WebSearchConfig', () => {
 		const providerSelect = screen.getByLabelText('Search provider') as HTMLSelectElement;
 		expect(providerSelect.value).toBe('brave');
 		const credInput = screen.getByLabelText('Credential') as HTMLInputElement;
-		expect(credInput.value).toBe('env:BRAVE_KEY');
+		expect(credInput.value).toBe('');
 	});
 
 	it('falls back to defaults on 404', async () => {
@@ -140,6 +140,9 @@ describe('WebSearchConfig', () => {
 				})
 			});
 		});
+		const sent = vi.mocked(adminApi.writeConfig).mock.calls[0][1].value;
+		expect(sent).not.toHaveProperty('credential');
+		expect(sent).not.toHaveProperty('selfHostedUrl');
 		expect(toast.success).toHaveBeenCalledWith('Web search configuration saved');
 	});
 
@@ -205,5 +208,15 @@ describe('WebSearchConfig', () => {
 		});
 		const urlInput = screen.getByLabelText('SearXNG instance URL') as HTMLInputElement;
 		expect(urlInput.value).toBe('https://my.searxng');
+		vi.mocked(adminApi.writeConfig).mockResolvedValue(searxngConfig);
+		await fireEvent.input(urlInput, { target: { value: 'https://updated.invalid' } });
+		await fireEvent.input(screen.getByLabelText('Credential'), {
+			target: { value: 'env:NEW_KEY' }
+		});
+		await fireEvent.click(screen.getByText('Save changes').closest('button')!);
+		expect(vi.mocked(adminApi.writeConfig).mock.calls[0][1].value).toMatchObject({
+			selfHostedUrl: 'https://updated.invalid',
+			credential: 'env:NEW_KEY'
+		});
 	});
 });

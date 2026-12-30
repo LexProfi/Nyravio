@@ -24,7 +24,7 @@ class DurableToolApprovalsTest {
 
         assertThatThrownBy(() -> approvals.decide(id,
                 "other-tenant", "alice", ApprovalDecision.APPROVED))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(ai.evacortex.nyravio.error.EntityNotFoundException.class);
         approvals.decide(id, "test-tenant", "alice", ApprovalDecision.APPROVED);
         assertThat(approvals.get(id).decision()).isEqualTo(ApprovalDecision.APPROVED);
         assertThatThrownBy(() -> approvals.decide(id,
@@ -84,7 +84,7 @@ class DurableToolApprovalsTest {
         assertThatThrownBy(() -> replica.submitDecision(pending.approvalId(),
                 new ApprovalDecisionRequest(ApprovalDecision.APPROVED, null),
                 "alice", "test-tenant"))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class)
                 .hasMessageContaining("connection changed");
         assertThat(approvals.get(pending.approvalId()).state())
                 .isEqualTo("CANCELLED");
@@ -120,5 +120,22 @@ class DurableToolApprovalsTest {
         approvals.create(expired, request, Instant.now().minusSeconds(1));
         approvals.expire();
         assertThat(approvals.get(expired).state()).isEqualTo("EXPIRED");
+    }
+
+    @Test
+    void sequenceCancellationIsOwnedAndRepeatable() {
+        String id = UUID.randomUUID().toString();
+        approvals.create(id, new ApprovalRequest(id, "chat", "test-tenant", "alice",
+                "shared::write", null, "{}", "server", false), Instant.now().plusSeconds(60));
+        assertThatThrownBy(() -> approvals.decide(id, "test-tenant", "bob", ApprovalDecision.CANCELLED))
+                .isInstanceOf(ai.evacortex.nyravio.error.EntityNotFoundException.class);
+        assertThatThrownBy(() -> approvals.decide("missing", "test-tenant", "bob", ApprovalDecision.CANCELLED))
+                .isInstanceOf(ai.evacortex.nyravio.error.EntityNotFoundException.class);
+        for (int i = 0; i < 2; i++) {
+            approvals.decide(id, "test-tenant", "alice", ApprovalDecision.CANCELLED);
+            assertThat(approvals.get(id).decision()).isEqualTo(ApprovalDecision.CANCELLED);
+        }
+        assertThatThrownBy(() -> approvals.decide(id, "test-tenant", "alice", ApprovalDecision.APPROVED))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

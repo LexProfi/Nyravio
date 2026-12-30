@@ -564,9 +564,105 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		const limit = page.locator('#pts-max-servers');
 		await expect(limit).toHaveValue('10');
 		await limit.fill('11');
-		await page.locator('.config-panel').getByRole('button', { name: /save/i }).click();
+		await page
+			.locator('.config-panel')
+			.getByRole('button', { name: 'Save changes', exact: true })
+			.click();
 		await expect.poll(() => saved).toEqual({ maxServersPerUser: 11 });
 	});
+	test('reviewing a concurrent change preserves the draft and original revision', async ({
+		page
+	}) => {
+		const revisions: string[] = [];
+		const original = '1'.repeat(8) + '-1234-4567-8901-123456789abc';
+		await page.route('**/api/admin/config/background-tasks**', (route) => {
+			if (route.request().method() === 'PUT') {
+				revisions.push(route.request().postDataJSON().expectedVersion);
+				return route.fulfill({ status: 409, json: { message: 'Changed elsewhere' } });
+			}
+			return route.fulfill({
+				json: {
+					version: revisions.length ? original.replace('1', '2') : original,
+					value: { syncTimeoutSeconds: revisions.length ? 51 : 44 }
+				}
+			});
+		});
+		await goToAdminAndExpand(page, 'Background Tasks');
+		const input = page.locator('#bt-timeout');
+		await expect(input).toHaveValue('44');
+		await input.fill('49');
+		const save = page
+			.locator('.config-panel')
+			.getByRole('button', { name: 'Save changes', exact: true });
+		await save.click();
+		await page.getByRole('button', { name: 'Review saved settings' }).click();
+		await expect(page.locator('.config-panel pre')).toContainText('51');
+		await expect(input).toHaveValue('49');
+		await save.click();
+		await expect.poll(() => revisions).toEqual([original, original]);
+		await expect(input).toHaveValue('49');
+	});
+	for (const [title, key, selector, field, legacy, initial, latest] of [
+		[
+			'Background Tasks',
+			'background-tasks',
+			'#bt-timeout',
+			'syncTimeoutSeconds',
+			'voiceModePromptOverride',
+			'old voice',
+			'new voice'
+		],
+		[
+			'Image Generation',
+			'image_generation',
+			'#ig-call-timeout',
+			'callTimeoutSeconds',
+			'downloadTimeoutSeconds',
+			26,
+			79
+		],
+		[
+			'Web Search',
+			'web_search',
+			'#ws-timeout',
+			'timeoutSeconds',
+			'selfHostedUrl',
+			'https://old.invalid',
+			'https://new.invalid'
+		]
+	] as const) {
+		test(title + ' omits inactive fields when saving a reviewed draft', async ({ page }) => {
+			let version = 'initial';
+			const writes: Record<string, unknown>[] = [];
+			await page.route('**/api/admin/config/' + key, (route) => {
+				const current = { [field]: 20, [legacy]: version === 'initial' ? initial : latest };
+				if (route.request().method() === 'GET')
+					return route.fulfill({ json: { version, value: current } });
+				const { expectedVersion, value } = route.request().postDataJSON();
+				writes.push(value);
+				if (expectedVersion !== version)
+					return route.fulfill({ status: 409, json: { message: 'Changed elsewhere' } });
+				return route.fulfill({ json: { version: 'saved', value: { ...current, ...value } } });
+			});
+			await goToAdminAndExpand(page, title);
+			const input = page.locator(selector);
+			await expect(input).toHaveValue('20');
+			version = 'concurrent';
+			await input.fill('21');
+			await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+			await expect.poll(() => writes.length).toBe(1);
+			await page.getByRole('button', { name: 'Review saved settings' }).click();
+			await expect(page.locator('.config-panel pre')).toContainText(String(latest));
+			page.once('dialog', (d) => d.accept());
+			await page.getByRole('button', { name: 'Save draft against reviewed version' }).click();
+			await expect.poll(() => writes.length).toBe(2);
+			for (const write of writes) {
+				expect(write[field]).toBe(21);
+				expect(write).not.toHaveProperty(legacy);
+			}
+			await expect(page.getByRole('button', { name: 'Review saved settings' })).toBeHidden();
+		});
+	}
 	test('retains a conflicting second draft and retries only outstanding edits', async ({
 		page
 	}) => {
@@ -602,6 +698,48 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		await leave();
 		await expect.poll(() => [prompts, preferences]).toEqual([1, 2]);
 		await expect(field).toBeHidden();
+	});
+	test('personalization saves only against a deliberately reviewed revision', async ({ page }) => {
+		let revision = 'initial';
+		const writes: string[] = [];
+		await page.route('**/api/admin/config/user-preferences', (r) => {
+			if (r.request().method() === 'GET')
+				return r.fulfill({
+					json: { version: revision, value: { templates: { verbosity: { concise: revision } } } }
+				});
+			const { expectedVersion, value } = r.request().postDataJSON();
+			writes.push(expectedVersion);
+			if (expectedVersion !== revision)
+				return r.fulfill({ status: 409, json: { message: 'Configuration changed' } });
+			return r.fulfill({ json: { version: 'saved', value } });
+		});
+		await goToAdminAndExpand(page, 'System Prompt');
+		await page.getByText('Personalization templates', { exact: true }).click();
+		const input = page.getByLabel('Concise answers');
+		await expect(input).toHaveValue('initial');
+		revision = 'concurrent';
+		await input.fill('My draft');
+		const save = page.getByRole('button', { name: 'Save personalization' });
+		await save.click();
+		await expect(page.getByText(/Personalization settings changed elsewhere/)).toBeVisible();
+		const review = page.getByRole('button', { name: 'Review saved settings', exact: true });
+		const replace = page.getByRole('button', { name: 'Save draft against reviewed version' });
+		await review.click();
+		await expect(page.locator('pre').filter({ hasText: 'concurrent' })).toBeVisible();
+		await save.click();
+		await expect.poll(() => writes).toEqual(['initial', 'initial']);
+		revision = 'newer';
+		page.once('dialog', (d) => d.accept());
+		await replace.click();
+		await expect(review).toBeVisible();
+		await expect(input).toHaveValue('My draft');
+		await review.click();
+		await input.fill('My draft with edits');
+		page.once('dialog', (d) => d.accept());
+		await replace.click();
+		await expect.poll(() => writes).toEqual(['initial', 'initial', 'concurrent', 'newer']);
+		await expect(input).toHaveValue('My draft with edits');
+		await expect(review).toBeHidden();
 	});
 	test('personalization displays a default, saves a custom template and restores inheritance', async ({
 		page
@@ -898,7 +1036,11 @@ test.describe('Related admin catalogs', () => {
 			voiceModePromptOverride: '  legacy voice  '
 		};
 		await page.route('**/api/admin/config/background-tasks**', (route) => {
-			if (route.request().method() === 'PUT') value = route.request().postDataJSON().value;
+			if (route.request().method() === 'PUT') {
+				const patch = route.request().postDataJSON().value;
+				expect(patch).not.toHaveProperty('voiceModePromptOverride');
+				value = { ...value, ...patch };
+			}
 			return route.fulfill({ json: { value } });
 		});
 		await goToAdminAndExpand(page, 'Background Tasks');

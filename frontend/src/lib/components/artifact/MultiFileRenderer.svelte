@@ -14,6 +14,7 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import GenerationMask from '../GenerationMask.svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { ArtifactFile } from '#lib/artifact/types.ts';
 	import {
@@ -38,9 +39,17 @@
 
 	let {
 		files,
+		preview = false,
+		allowPreview = true,
+		webPage = false,
+		onsettled,
 		isStreaming = false
 	}: {
 		files: ArtifactFile[];
+		preview?: boolean;
+		allowPreview?: boolean;
+		webPage?: boolean;
+		onsettled?: () => void;
 		isStreaming?: boolean;
 	} = $props();
 
@@ -51,6 +60,7 @@
 	let treeCollapsed = $state(false);
 	let expandedFolders: SvelteSet<string> = new SvelteSet();
 	let previewMode = $state(false);
+	let previewFailed = $state(false);
 	let containerRef: HTMLDivElement | undefined = $state(undefined);
 	let draggingTree = $state(false);
 
@@ -72,7 +82,7 @@
 	);
 	const activeLanguage = $derived(activeFile ? resolveLanguageFromPath(activeFile.path) : null);
 	const entryPoint = $derived(detectEntryPoint(files));
-	const hasPreview = $derived(entryPoint !== null);
+	const hasPreview = $derived(allowPreview && entryPoint !== null);
 
 	const tabItems = $derived(
 		openTabs.map((t) => {
@@ -109,6 +119,7 @@
 		if (files.length > 0) {
 			const target = entryPoint ?? files[0].path.replace(/^\/+/, '');
 			openFile(target);
+			if (preview && hasPreview && !isStreaming) void togglePreview();
 			// Expand folders for the auto-opened file
 			autoExpandPath(target);
 		}
@@ -143,6 +154,7 @@
 			openTabs = [...openTabs, { path, lastAccessed: Date.now() }];
 		}
 		activeFilePath = path;
+		if (previewMode) onsettled?.();
 		previewMode = false;
 		autoExpandPath(path);
 	}
@@ -202,16 +214,22 @@
 	}
 
 	async function togglePreview(): Promise<void> {
+		if (isStreaming || !hasPreview) return;
+		previewFailed = false;
 		if (previewMode) {
+			onsettled?.();
 			previewMode = false;
 			return;
 		}
-		// Lazy load preview component
-		if (!FilePreviewFrame) {
-			const mod = await import('./FilePreviewFrame.svelte');
-			FilePreviewFrame = mod.default;
-		}
 		previewMode = true;
+		if (!FilePreviewFrame) {
+			try {
+				FilePreviewFrame = (await import('./FilePreviewFrame.svelte')).default;
+			} catch {
+				previewFailed = true;
+				onsettled?.();
+			}
+		}
 	}
 
 	// Tree resize via pointer events
@@ -354,7 +372,7 @@
 			/>
 
 			<div class="content-actions">
-				{#if hasPreview}
+				{#if hasPreview && !isStreaming}
 					<button
 						type="button"
 						class="action-btn"
@@ -439,11 +457,17 @@
 
 		<!-- File content -->
 		<div class="content-body">
-			{#if previewMode && FilePreviewFrame && entryPoint}
+			{#if previewMode && previewFailed}
+				<p role="alert">Preview unavailable. Select Show code to inspect the files.</p>
+			{:else if isStreaming || (previewMode && !FilePreviewFrame)}
+				{#if !onsettled}<GenerationMask label="Building preview" />{/if}
+			{:else if previewMode && FilePreviewFrame && entryPoint}
 				{@const PreviewFrame = FilePreviewFrame}
 				{@const entryFile = fileMap.get(entryPoint)}
 				{#if entryFile}
 					<PreviewFrame
+						{webPage}
+						{onsettled}
 						{entryFile}
 						{files}
 						dark={document.documentElement.dataset.theme === 'dark'}

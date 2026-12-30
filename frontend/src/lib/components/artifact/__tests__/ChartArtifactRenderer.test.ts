@@ -100,14 +100,14 @@ describe('ChartArtifactRenderer', () => {
 		expect(screen.getByText(/kind/)).toBeTruthy();
 	});
 
-	it('displays raw source in error fallback', () => {
+	it('keeps invalid chart data behind the data toggle', async () => {
 		const { container } = render(ChartArtifactRenderer, {
 			content: INVALID_CHART,
 			isStreaming: false
 		});
-		const errorSource = container.querySelector('.error-source');
-		expect(errorSource).toBeTruthy();
-		expect(errorSource?.textContent).toContain('not valid');
+		expect(container.textContent).not.toContain(INVALID_CHART);
+		await fireEvent.click(screen.getByLabelText('View data'));
+		expect(container.querySelector('.source-pre')?.textContent).toBe(INVALID_CHART);
 	});
 
 	it('renders canvas element for valid chart', () => {

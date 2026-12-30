@@ -24,7 +24,7 @@ public record ToolApprovalInfo(
         String arguments,
         String serverDisplayName,
         boolean personal,
-        String connectionFingerprint) {
+        String connectionFingerprint, java.time.Instant expiresAt, String trustCeiling) {
 
     public ToolApprovalInfo(String approvalId, String conversationId,
                             String tenantId, String userId,
@@ -33,6 +33,6 @@ public record ToolApprovalInfo(
                             boolean personal) {
         this(approvalId, conversationId, tenantId, userId,
                 qualifiedToolName, toolDescription, arguments,
-                serverDisplayName, personal, null);
+                serverDisplayName, personal, null, null, "ASK");
     }
 }

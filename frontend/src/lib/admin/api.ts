@@ -280,7 +280,9 @@ export const adminApi = {
 				encodeURIComponent(version)
 		);
 	},
-	deleteConfig(key: string): Promise<void> {
-		return api.delete<void>(`${CONFIG_BASE}/${encodeURIComponent(key)}`);
+	deleteConfig(key: string, version: string): Promise<void> {
+		return api.delete<void>(
+			`${CONFIG_BASE}/${encodeURIComponent(key)}?expectedVersion=${encodeURIComponent(version)}`
+		);
 	}
 };

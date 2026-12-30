@@ -28,7 +28,8 @@ public record AdminConfigResponse(
         JsonNode value,
         String description,
         String updatedBy,
-        Instant updatedAt
+        Instant updatedAt,
+        String version
 ) {
 
     @com.fasterxml.jackson.annotation.JsonProperty("moduleState")
@@ -43,7 +44,8 @@ public record AdminConfigResponse(
                 parsedValue,
                 entry.getDescription(),
                 entry.getUpdatedBy(),
-                entry.getUpdatedAt()
+                entry.getUpdatedAt(),
+                entry.getRevision() == null ? "absent" : entry.getRevision()
         );
     }
 }

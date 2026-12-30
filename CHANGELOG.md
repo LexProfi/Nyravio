@@ -10,6 +10,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Security
 
+- Administrative settings require an explicit revision for every save, reset and deletion. Administrators can compare conflicting edits and explicitly save against the reviewed revision. Saving a reviewed draft preserves the current voice prompt, inactive download timeout and hidden SearXNG URL. Upgrade API clients together with the server.
+- Conversation permissions for personal tools now expire independently of saved trust. Legacy conversation preferences reset to Ask. Settings counts each tool with permissions once and distinguishes temporary and persistent access. Approval prompts show the server deadline, and Cancel all stops the remaining sequence. See [tool permissions](docs/MODEL_TOOLS.md#tool-permissions).
+
 - Recheck recorded document dependencies in conversation history and Canvas before sending context to a model. Collection owners can withdraw permissions while a project is archived. Users can find archived projects, review pending deletions as administrators and forget their own inaccessible project memories.
 
 - [Project permissions](docs/PROJECTS.md) now check current membership for private conversations and bound sources. Personal collections require separate consent for project use. Owners request permanent deletion for administrator confirmation. Upgrade the server and client together.
@@ -64,6 +67,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Model and permission forms reflect registry changes. Administrators can restore deleted models. Retired connection identifiers cannot silently bind existing models to another provider.
 
 ### Fixed
+
+- Canvas keeps the generation animation visible until the sandbox confirms that a page or interactive preview is ready. Interrupted HTML can be inspected as source without running it. Rejected diagrams and charts show their source only on request.
 
 - Markdown export handles conversation titles that become shorter or empty during filename sanitization.
 

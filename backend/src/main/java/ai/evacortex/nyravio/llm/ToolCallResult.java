@@ -54,7 +54,11 @@ public sealed interface ToolCallResult {
 
     /** The tool call was denied by policy, approval, cancellation or expiration. */
     record Denied(String toolCallId, String toolName,
-                  String reason) implements ToolCallResult {}
+                  String reason, boolean cancelSequence) implements ToolCallResult {
+        public Denied(String id, String name, String reason) {
+            this(id, name, reason, false);
+        }
+    }
 
     record SideEffectAck(String toolCallId, String toolName,
                          String content)

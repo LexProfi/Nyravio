@@ -84,3 +84,36 @@ describe('tool outcomes', () => {
 		expect(container.querySelector('pre')).toBeNull();
 	});
 });
+
+describe('compact external action summary', () => {
+	it('uses structured outcomes once each without disclosing raw results', async () => {
+		const { actionSummary } = await import('#lib/chat/activity.ts');
+		const activity = [
+			'declined',
+			'cancelled',
+			'skipped',
+			'skipped',
+			'expired',
+			'failed',
+			'unknown',
+			'completed'
+		].map((outcome) => ({ operation: 'action', outcome, round: 1, durationMs: null, found: 0 }));
+		expect(
+			actionSummary([makeTool({ name: 'Lab::add', status: 'failed', result: 'private' })], {
+				activity,
+				web: [],
+				rounds: [],
+				limited: false
+			})
+		).toBe('Declined · Cancelled · Skipped × 2 · Approval expired · Failed · Outcome unknown');
+	});
+	it('separates historical results and retains uncertainty', async () => {
+		const { actionSummary } = await import('#lib/chat/activity.ts');
+		const calls = [
+			'Denied: Tool execution was cancelled',
+			'Denied: Sequence cancelled before execution',
+			'Error: UNKNOWN: private'
+		].map((result) => makeTool({ name: 'personal::Lab::add', status: 'failed', result }));
+		expect(actionSummary(calls)).toBe('Cancelled · Skipped · Outcome unknown');
+	});
+});

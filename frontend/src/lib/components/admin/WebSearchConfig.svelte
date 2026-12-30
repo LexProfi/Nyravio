@@ -93,7 +93,7 @@
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<WebSearchConfig>(CONFIG_KEY);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -110,7 +110,8 @@
 		enabled = cfg.enabled ?? DEFAULTS.enabled!;
 		provider = cfg.provider ?? DEFAULTS.provider!;
 		resultCount = String(cfg.resultCount ?? DEFAULTS.resultCount);
-		credential = cfg.credential ?? '';
+		// Stored credentials are redacted. Only an explicit replacement belongs in a write.
+		credential = '';
 		selfHostedUrl = cfg.selfHostedUrl ?? '';
 		timeoutSeconds = String(cfg.timeoutSeconds ?? DEFAULTS.timeoutSeconds);
 		maxQueryLength = String(cfg.maxQueryLength ?? DEFAULTS.maxQueryLength);
@@ -137,19 +138,18 @@
 		applyValues(DEFAULTS, false);
 	}
 
-	async function handleSave() {
+	async function handleSave(expectedVersion = version) {
 		if (!isDirty || saving) return;
 		saving = true;
 		try {
 			const credTrimmed = credential.trim();
-			const urlTrimmed = selfHostedUrl.trim();
 
 			const value: WebSearchConfig = {
 				enabled,
 				provider: provider.trim() || DEFAULTS.provider,
 				resultCount: integer(resultCount, 1, 20),
-				credential: credTrimmed.length > 0 ? credTrimmed : undefined,
-				selfHostedUrl: urlTrimmed,
+				...(credTrimmed && { credential: credTrimmed }),
+				...(showSelfHostedUrl && { selfHostedUrl: selfHostedUrl.trim() }),
 				timeoutSeconds: integer(timeoutSeconds, 1, 60),
 				maxQueryLength: integer(maxQueryLength, 1, 1000),
 				maxContentLength: integer(maxContentLength, 1, 5000),
@@ -158,10 +158,10 @@
 			};
 
 			const entry = await adminApi.writeConfig<WebSearchConfig>(CONFIG_KEY, {
-				expectedVersion: version,
+				expectedVersion,
 				value
 			});
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 			toast.success('Web search configuration saved');
 		} catch (err) {
@@ -181,7 +181,13 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<ConfigHistory
+			section={CONFIG_KEY}
+			dirty={isDirty || saving}
+			reload={loadConfig}
+			saveReviewed={handleSave}
+			{version}
+		/>
 		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">General</h4>
@@ -227,7 +233,7 @@
 					/>
 					<p class="form-hint" id="ws-credential-hint">
 						Secret reference for the search provider API key (e.g. env:TAVILY_KEY, env:BRAVE_KEY, or
-						key:cx for Google CSE).
+						key:cx for Google CSE). Leave blank to keep the saved credential.
 					</p>
 				</div>
 
@@ -357,7 +363,7 @@
 				<Button
 					variant="primary"
 					size="sm"
-					onclick={handleSave}
+					onclick={() => handleSave()}
 					disabled={!isDirty || saving}
 					loading={saving}
 				>

@@ -3,7 +3,7 @@
 	let baseline = $state('');
 	let version = $state('absent');
 	registerDraft(
-		() => !!saved && baseline !== JSON.stringify([enabled, values]),
+		() => dirty,
 		save,
 		() => pending
 	);
@@ -12,6 +12,7 @@
 	import { HttpError } from '#lib/api/types.ts';
 	import { toast } from 'svelte-sonner';
 	import Button from '../Button.svelte';
+	import ConfigHistory from './ConfigHistory.svelte';
 	import PromptField from './PromptField.svelte';
 	type Settings = {
 		customInstructionsEnabled?: boolean;
@@ -33,6 +34,8 @@
 	let pending = $state(false);
 	let error = $state('');
 	let saved = $state<Settings>();
+	const dirty = $derived(!!saved && baseline !== JSON.stringify([enabled, values]));
+	let conflict = $state(false);
 	function apply(settings: Settings) {
 		const templates = settings.templates ?? {};
 		enabled = settings.customInstructionsEnabled ?? true;
@@ -42,26 +45,29 @@
 			values[path] = typeof item === 'string' ? item : (item?.[field] ?? '');
 		}
 		saved = settings;
+		conflict = false;
 		baseline = JSON.stringify([enabled, values]);
 	}
 	async function load() {
-		if (saved || pending) return;
+		if (dirty || pending) return;
 		pending = true;
 		error = '';
 		try {
 			defaults = (await adminApi.promptDefaults()).preferences;
 			if (!defaults?.language) throw new Error();
 			const entry = await adminApi.getConfig<Settings>(key);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			apply(entry.value);
 		} catch (e) {
-			if (defaults?.language && e instanceof HttpError && e.status === 404) apply({});
-			else error = 'Could not load personalization settings.';
+			if (defaults?.language && e instanceof HttpError && e.status === 404) {
+				version = 'absent';
+				apply({});
+			} else error = 'Could not load personalization settings.';
 		} finally {
 			pending = false;
 		}
 	}
-	async function save() {
+	async function save(expectedVersion = version) {
 		if (pending || !saved) return;
 		if (values.language.trim() && !values.language.includes('{language}')) {
 			toast.error('Include {language} in the language template.');
@@ -80,14 +86,16 @@
 		pending = true;
 		try {
 			const result = await adminApi.writeConfig<Settings>(key, {
-				expectedVersion: version,
+				expectedVersion,
 				value: { templates, customInstructionsEnabled: enabled }
 			});
-			version = result.updatedAt ?? 'absent';
+			version = result.version ?? 'absent';
 			apply(result.value);
 			toast.success('Personalization settings saved');
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Could not save personalization settings');
+			if (err instanceof HttpError && err.status === 409) conflict = true;
+			else
+				toast.error(err instanceof Error ? err.message : 'Could not save personalization settings');
 		} finally {
 			pending = false;
 		}
@@ -96,7 +104,7 @@
 
 <details
 	ontoggle={(event) => {
-		if (event.currentTarget.open) void load();
+		if (event.currentTarget.open && !saved) void load();
 	}}
 >
 	<summary>Personalization templates</summary>
@@ -104,6 +112,13 @@
 		<Button size="sm" onclick={load}>Retry</Button>
 	{:else if saved}
 		<fieldset disabled={pending}>
+			{#if conflict}
+				<p role="alert">
+					Personalization settings changed elsewhere. Your draft is unchanged. Review saved settings
+					before replacing them.
+				</p>
+			{/if}
+			<ConfigHistory section={key} {dirty} reload={load} saveReviewed={save} {version} />
 			<label
 				><input type="checkbox" bind:checked={enabled} /> Allow personal custom instructions</label
 			>
@@ -119,7 +134,7 @@
 					bind:value={values[path]}
 				/>
 			{/each}
-			<Button size="sm" onclick={save} disabled={pending}>Save personalization</Button>
+			<Button size="sm" onclick={() => save()} disabled={pending}>Save personalization</Button>
 		</fieldset>
 	{:else if pending}<p role="status">Loading preferences…</p>{/if}
 </details>

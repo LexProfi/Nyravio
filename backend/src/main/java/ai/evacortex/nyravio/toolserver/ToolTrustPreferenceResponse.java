@@ -19,13 +19,13 @@ import java.time.Instant;
 public record ToolTrustPreferenceResponse(
         String qualifiedToolName,
         TrustLevel trustLevel,
-        Instant updatedAt) {
+        Instant updatedAt, boolean sessionReset) {
 
     static ToolTrustPreferenceResponse from(
             ToolTrustPreference pref) {
         return new ToolTrustPreferenceResponse(
                 pref.getQualifiedToolName(),
                 pref.getTrustLevel(),
-                pref.getUpdatedAt());
+                pref.getUpdatedAt(), pref.isSessionReset());
     }
 }
