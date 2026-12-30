@@ -1152,7 +1152,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 		onError(error: Error) {
 			if (finalized || revision !== run.streamRevision || !guard.isValid()) return;
 			finalized = true;
-			run.artifacts.discardStreamingArtifacts(capturedThreadId);
+			run.artifacts.discardStreamingArtifacts(capturedThreadId, true);
 			if (!run.pendingStop && run.artifacts.hasArtifacts)
 				void run.artifacts.loadArtifacts(capturedThreadId);
 			run.unseenError = true;
@@ -1334,7 +1334,7 @@ function stopStreaming(): void {
 		const requestId = run.activeManagedRequestId;
 		const threadId = activeThreadId;
 		if (threadId) {
-			run.artifacts.discardStreamingArtifacts(threadId);
+			run.artifacts.discardStreamingArtifacts(threadId, true);
 		}
 		run.streamingContent = '';
 		run.streamingThinking = '';

@@ -47,7 +47,7 @@ export interface StreamCallbacks {
 	}): void;
 	onArtifact?(event: {
 		id: string;
-		type: string;
+		type?: string | null;
 		title: string | undefined;
 		language: string | undefined;
 		contentDelta: string | undefined;

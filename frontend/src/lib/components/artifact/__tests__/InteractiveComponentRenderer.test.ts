@@ -92,23 +92,68 @@ describe('InteractiveComponentRenderer', () => {
 		expect(iframe?.getAttribute('srcdoc')).toBeNull();
 	});
 
-	it('shows source during streaming', () => {
-		const { container } = render(InteractiveComponentRenderer, {
-			content: '<div>partial</div>',
+	it('masks the streaming source unless explicitly requested', async () => {
+		const { container, rerender } = render(InteractiveComponentRenderer, {
+			content: '<div>partial',
 			isStreaming: true
 		});
+		const mask = container.querySelector('.generation');
+		expect(mask).toBeTruthy();
+		await rerender({ content: TEST_HTML, isStreaming: true });
+		expect(container.querySelector('.generation')).toBe(mask);
+		expect(container.querySelector('iframe, .source-pre, .streaming-cursor')).toBeNull();
+		expect(container.textContent).not.toContain('Generating...');
+		await fireEvent.click(screen.getByLabelText('View source'));
+		expect(container.querySelector('.source-pre')?.textContent).toBe(TEST_HTML);
 		expect(container.querySelector('iframe')).toBeNull();
-		expect(container.querySelector('.streaming-cursor')).toBeTruthy();
-		expect(screen.getByText('Generating...')).toBeTruthy();
 	});
 
-	it('shows streaming source content', () => {
-		const { container } = render(InteractiveComponentRenderer, {
-			content: '<div>building</div>',
-			isStreaming: true
+	it('reveals only the initialized current frame for the current generation', async () => {
+		const { container, rerender } = render(InteractiveComponentRenderer, {
+			content: TEST_HTML,
+			isStreaming: false
 		});
-		const source = container.querySelector('.source-pre');
-		expect(source?.textContent).toContain('building');
+		const frame = container.querySelector('iframe')!;
+		const key = () => Number(new URL(frame.src).searchParams.get('r'));
+		const first = key();
+		const signal = async (type: string, generation: number, source = frame.contentWindow) => {
+			await fireEvent(
+				window,
+				new MessageEvent('message', {
+					source,
+					data: { type: 'nyravio:' + type, generation, renderKey: generation }
+				})
+			);
+		};
+		await signal('rendered', first);
+		expect(frame.style.visibility).toBe('hidden');
+		await signal('sandbox-ready', first);
+		await rerender({ content: FULL_HTML, isStreaming: false });
+		expect(key()).not.toBe(first);
+		await signal('sandbox-ready', key());
+		await signal('rendered', first);
+		await signal('rendered', key(), window);
+		expect(frame.style.visibility).toBe('hidden');
+		await signal('rendered', key());
+		expect(frame.style.visibility).toBe('visible');
+		expect(container.querySelector('.generation')).toBeNull();
+	});
+
+	it('ends the mask on timeout and offers inert source', async () => {
+		vi.useFakeTimers();
+		try {
+			const { container } = render(InteractiveComponentRenderer, {
+				content: TEST_HTML,
+				isStreaming: false
+			});
+			await vi.advanceTimersByTimeAsync(5001);
+			expect(screen.getByRole('alert').textContent).toContain('did not respond');
+			expect(container.querySelector('.generation,iframe,pre')).toBeNull();
+			await fireEvent.click(screen.getByLabelText('View source'));
+			expect(container.querySelector('pre')?.textContent).toBe(TEST_HTML);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('does not render iframe during streaming', () => {

@@ -1364,3 +1364,106 @@ test('external approval presents flat inputs and preserves ambiguous input on mo
 	}
 	expect(decisions).toEqual(['REJECTED', 'REJECTED']);
 });
+
+test('a visual stream keeps the same mask through a delayed sandbox acknowledgement', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	const { send, emit, saved } = await workspace(page);
+	const item = {
+		id: 'row',
+		artifactId: 'one',
+		threadId: 'alpha',
+		messageId: 'm1',
+		title: 'Polar',
+		type: 'interactive_component',
+		language: 'html',
+		version: 1,
+		createdAt: new Date().toISOString()
+	};
+	const content = '<!doctype html><html><body><main>Station</main></body></html>';
+	await page.route('**/api/threads/alpha/artifacts*', (r) => r.fulfill({ json: [item] }));
+	await page.route('**/api/artifacts/one', (r) => r.fulfill({ json: { ...item, content } }));
+	let loads = 0;
+	page.on('request', (r) => {
+		if (r.url().includes('/_sandbox/runtime.html')) loads++;
+	});
+	await send('alpha');
+	const delta = (fields: object) => emit('alpha', { artifact: { id: 'one', ...fields } });
+	await delta({ title: 'Polar' });
+	const canvas = page.locator('.canvas-content');
+	const mask = canvas.locator('.generation .glass');
+	await expect(mask).toBeVisible();
+	await mask.evaluate((node) => {
+		const sample = () => {
+			const region = document.querySelector<HTMLElement>('.canvas-content');
+			if (
+				!node.isConnected ||
+				!node.getClientRects().length ||
+				/<!do|<html|<main/i.test(region?.innerText ?? '')
+			)
+				document.body.dataset.flash = 'yes';
+			tick = requestAnimationFrame(sample);
+		};
+		let tick = requestAnimationFrame(sample);
+		window.addEventListener(
+			'message',
+			function hold(event: MessageEvent) {
+				if (event.data?.type !== 'nyravio:rendered') return;
+				event.stopImmediatePropagation();
+				window.removeEventListener('message', hold, true);
+				document.body.dataset.held = 'yes';
+				window.addEventListener(
+					'release-preview',
+					() => {
+						cancelAnimationFrame(tick);
+						window.dispatchEvent(
+							new MessageEvent('message', { source: event.source, data: event.data })
+						);
+					},
+					{ once: true }
+				);
+			},
+			true
+		);
+	});
+	await delta({ content_delta: '<!do' });
+	await delta({ type: item.type, language: 'html', content_delta: content.slice(4) });
+	await delta({ version: 'complete' });
+	await expect(mask).toBeVisible();
+	await expect(canvas.locator('iframe')).toHaveCount(0);
+	saved.set('alpha', 'Saved');
+	await emit('alpha', { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+	await emit('alpha', '[DONE]');
+	await expect(page.locator('body')).toHaveAttribute('data-held', 'yes');
+	await expect(canvas.locator('iframe')).toBeHidden();
+	await expect(mask).toBeVisible();
+	await expect(page.locator('body')).not.toHaveAttribute('data-flash', 'yes');
+	await page.evaluate(() => window.dispatchEvent(new Event('release-preview')));
+	await expect(canvas.frameLocator('iframe').getByText('Station')).toBeVisible();
+	await expect(mask).toHaveCount(0);
+	expect(loads).toBe(1);
+});
+
+test('Stop leaves incomplete HTML inert and readable only on request', async ({ page }) => {
+	await page.setViewportSize({ width: 1600, height: 900 });
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	const { send, emit } = await workspace(page);
+	await send('alpha');
+	await emit('alpha', {
+		artifact: {
+			id: 'one',
+			title: 'Page',
+			type: 'document',
+			content_delta: '<html><main>unfinished'
+		}
+	});
+	const canvas = page.locator('.canvas-content');
+	await expect(canvas.locator('.generation .glass')).toBeVisible();
+	await page.getByRole('button', { name: 'Stop generating' }).click();
+	await expect(canvas.locator('.generation')).toHaveCount(0);
+	await expect(canvas.getByText('unfinished', { exact: false })).toBeHidden();
+	await canvas.getByText('View interrupted source').click();
+	await expect(canvas.locator('pre')).toHaveText('<html><main>unfinished');
+	await expect(canvas.locator('iframe')).toHaveCount(0);
+});

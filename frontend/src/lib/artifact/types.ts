@@ -55,7 +55,7 @@ export interface ArtifactFull extends ArtifactSummary {
 
 export interface StreamingArtifact {
 	artifactId: string;
-	type: ArtifactType;
+	type: ArtifactType | null;
 	title: string | null;
 	language: string | null;
 	content: string;
@@ -65,7 +65,7 @@ export interface StreamingArtifact {
 
 export interface ArtifactStreamEvent {
 	id: string;
-	type: string;
+	type?: string | null;
 	title: string | undefined;
 	language: string | undefined;
 	contentDelta: string | undefined;
