@@ -53,11 +53,22 @@ public class ProjectAccessPolicy {
         }).collect(Collectors.toSet());
     }
 
+    /** Serialize the access decision with membership and archival mutations until commit. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void lockForAccessCheck(String tenant, List<String> ids) {
+        if (!ids.isEmpty()) projects.findByTenantIdAndIdInOrderById(tenant, ids);
+    }
+
     @Transactional
     public boolean canCreateThread(String tenantId, String userId, String projectId) {
         // Read membership only after serializing with archival and member withdrawal.
         return projectId != null && projects.findByIdAndTenantIdAndArchivedFalse(projectId, tenantId).isPresent()
                 && canAccess(tenantId, userId, projectId);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isActiveOwner(String tenant, String owner) {
+        return users.findById(owner).filter(u -> tenant.equals(u.getTenantId()) && u.isEnabled()).isPresent();
     }
 
     @Transactional(readOnly = true)
