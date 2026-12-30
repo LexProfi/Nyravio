@@ -53,6 +53,14 @@ public class CorpusBinding {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    // Historical bindings have no grant. The owner must still match on every use.
+    @Column(name = "granted_by")
+    private String grantedBy;
+
+    public String getGrantedBy() { return grantedBy; }
+
+    void setGrantedBy(String owner) { this.grantedBy = owner; }
+
     protected CorpusBinding() {}
 
     public CorpusBinding(String tenantId, String projectId,

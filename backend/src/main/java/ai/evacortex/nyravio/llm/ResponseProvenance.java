@@ -235,6 +235,11 @@ public final class ResponseProvenance {
         return write(root, snapshot);
     }
 
+    static References references(String metadata) {
+        if (metadata == null || !metadata.contains("\"privateReferences\"")) return null;
+        return JSON.treeToValue(JSON.readTree(metadata).get("privateReferences"), References.class);
+    }
+
     static String forPrefix(String metadata, int characters) {
         if (metadata == null) return null;
         var root = (tools.jackson.databind.node.ObjectNode) JSON.readTree(metadata);

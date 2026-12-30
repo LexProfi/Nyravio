@@ -63,8 +63,9 @@ public class ProjectController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         Page<Project> page = projectService.listProjects(claims.tenantId(), claims.subject(), pageable);
+        var counts = projectService.memberCounts(claims.tenantId(), page);
         Page<ProjectResponse> response = page.map(
-                p -> ProjectResponse.from(p, projectService.countMembers(p.getId())));
+                p -> ProjectResponse.from(p, counts.getOrDefault(p.getId(), 0L)));
         return ResponseEntity.ok(response);
     }
 
@@ -76,7 +77,8 @@ public class ProjectController {
         }
         Project project = projectService.getProject(id, claims.tenantId(), claims.subject(), claims.role());
         long memberCount = projectService.countMembers(id);
-        return ResponseEntity.ok(ProjectResponse.from(project, memberCount));
+        return ResponseEntity.ok(ProjectResponse.from(project, memberCount,
+                !projectService.hasAccess(project, claims.subject())));
     }
 
     @PatchMapping("/{id}")
@@ -105,6 +107,22 @@ public class ProjectController {
         Project project = projectService.archiveProject(id, claims.tenantId(), claims.subject());
         long memberCount = projectService.countMembers(id);
         return ResponseEntity.ok(ProjectResponse.from(project, memberCount));
+    }
+
+    @PostMapping("/{id}/deletion-request")
+    public ResponseEntity<ProjectResponse> requestDeletion(@PathVariable String id, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        Project project = projectService.requestDeletion(id, claims.tenantId(), claims.subject());
+        return ResponseEntity.ok(ProjectResponse.from(project, projectService.countMembers(id)));
+    }
+
+    @PostMapping("/{id}/restore")
+    public ResponseEntity<ProjectResponse> restore(@PathVariable String id, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        Project project = projectService.restoreProject(id, claims.tenantId(), claims.subject());
+        return ResponseEntity.ok(ProjectResponse.from(project, projectService.countMembers(id)));
     }
 
     @DeleteMapping("/{id}")

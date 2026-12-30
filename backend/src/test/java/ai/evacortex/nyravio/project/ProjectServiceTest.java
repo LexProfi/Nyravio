@@ -464,6 +464,13 @@ class ProjectServiceTest {
         @Test
         void adminDeletesProjectAndMembersInOrder() {
             Project project = makeProject("P1");
+            project.setArchived(true);
+            project.setDeletionRequested(true);
+            var admin = org.mockito.Mockito.mock(ai.evacortex.nyravio.identity.User.class);
+            when(admin.getRole()).thenReturn(Role.ADMIN);
+            when(admin.getTenantId()).thenReturn(TENANT);
+            when(admin.isEnabled()).thenReturn(true);
+            when(userRepository.findById("admin-1")).thenReturn(Optional.of(admin));
             when(projectRepository.findForDeletionByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
@@ -478,6 +485,13 @@ class ProjectServiceTest {
         @Test
         void recordsAuditEvent() {
             Project project = makeProject("P1");
+            project.setArchived(true);
+            project.setDeletionRequested(true);
+            var admin = org.mockito.Mockito.mock(ai.evacortex.nyravio.identity.User.class);
+            when(admin.getRole()).thenReturn(Role.ADMIN);
+            when(admin.getTenantId()).thenReturn(TENANT);
+            when(admin.isEnabled()).thenReturn(true);
+            when(userRepository.findById("admin-1")).thenReturn(Optional.of(admin));
             when(projectRepository.findForDeletionByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
@@ -505,6 +519,13 @@ class ProjectServiceTest {
         @Test
         void adminRoleCanDelete() {
             Project project = makeProject("P1");
+            project.setArchived(true);
+            project.setDeletionRequested(true);
+            var admin = org.mockito.Mockito.mock(ai.evacortex.nyravio.identity.User.class);
+            when(admin.getRole()).thenReturn(Role.ADMIN);
+            when(admin.getTenantId()).thenReturn(TENANT);
+            when(admin.isEnabled()).thenReturn(true);
+            when(userRepository.findById("admin-1")).thenReturn(Optional.of(admin));
             when(projectRepository.findForDeletionByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 

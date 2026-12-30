@@ -5,7 +5,6 @@
  */
 package ai.evacortex.nyravio.project;
 
-import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.UserRepository;
 import java.util.List;
 import java.util.Set;
@@ -36,7 +35,7 @@ public class ProjectAccessPolicy {
         var projectIds = grants.stream().map(ProjectGrant::projectId).collect(Collectors.toSet());
         var userIds = grants.stream().map(ProjectGrant::userId).collect(Collectors.toSet());
         var scopedProjects = projects.findAllById(projectIds).stream()
-                .filter(p -> tenantId.equals(p.getTenantId()))
+                .filter(p -> tenantId.equals(p.getTenantId()) && !p.isArchived())
                 .collect(Collectors.toMap(Project::getId, Function.identity()));
         if (scopedProjects.isEmpty()) {
             return Set.of();
@@ -44,18 +43,14 @@ public class ProjectAccessPolicy {
         var memberships = members.findAllByProjectIdInAndUserIdIn(scopedProjects.keySet(), userIds)
                 .stream().map(m -> new ProjectGrant(m.getProjectId(), m.getUserId()))
                 .collect(Collectors.toSet());
-        var admins = users.findAllById(userIds).stream()
-                .filter(u -> tenantId.equals(u.getTenantId()) && isAdmin(u.getRole()))
+        var enabled = users.findAllById(userIds).stream()
+                .filter(u -> tenantId.equals(u.getTenantId()) && u.isEnabled())
                 .map(u -> u.getId()).collect(Collectors.toSet());
         return grants.stream().filter(g -> {
             Project project = scopedProjects.get(g.projectId());
-            return project != null && (g.userId().equals(project.getOwnerId())
-                    || memberships.contains(g) || admins.contains(g.userId()));
+            return project != null && enabled.contains(g.userId()) && (g.userId().equals(project.getOwnerId())
+                    || memberships.contains(g));
         }).collect(Collectors.toSet());
-    }
-
-    private static boolean isAdmin(Role role) {
-        return role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
     }
 
     @Transactional
@@ -72,18 +67,10 @@ public class ProjectAccessPolicy {
             return false;
         }
         var project = projects.findByIdAndTenantId(projectId, tenantId);
-        if (project.isEmpty()) {
-            return false;
-        }
-        if (userId.equals(project.get().getOwnerId())) {
-            return true;
-        }
-        if (members.existsByProjectIdAndUserId(projectId, userId)) {
-            return true;
-        }
-        return users.findById(userId)
-                .filter(u -> tenantId.equals(u.getTenantId()))
-                .map(u -> isAdmin(u.getRole()))
-                .orElse(false);
+        return project.isPresent() && !project.get().isArchived()
+                && (userId.equals(project.get().getOwnerId())
+                    || members.existsByProjectIdAndUserId(projectId, userId))
+                && users.findById(userId)
+                    .filter(u -> tenantId.equals(u.getTenantId()) && u.isEnabled()).isPresent();
     }
 }

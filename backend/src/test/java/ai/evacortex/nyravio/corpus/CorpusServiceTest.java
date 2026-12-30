@@ -520,7 +520,7 @@ class CorpusServiceTest {
     }
 
     @Test
-    void createBinding_rejectsDuplicate() {
+    void createBinding_preservesExistingGrantOnDuplicate() {
         Corpus corpus = new Corpus(TENANT_ID, null, null,
                 "Shared", null, CorpusScope.TENANT_SHARED);
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
@@ -531,11 +531,10 @@ class CorpusServiceTest {
                 .thenReturn(Optional.of(new CorpusBinding(
                         TENANT_ID, PROJECT_ID, corpus.getId(), USER_ID)));
 
-        assertThatThrownBy(() ->
-                service.createBinding(TENANT_ID, USER_ID, Role.USER,
-                        PROJECT_ID, corpus.getId()))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("already bound");
+        assertThat(service.createBinding(TENANT_ID, USER_ID, Role.USER, PROJECT_ID, corpus.getId())
+                .getCorpusId()).isEqualTo(corpus.getId());
+        verify(corpusBindingRepository, never()).save(any());
+        verify(auditService, never()).record(any(AuditEntry.class));
     }
 
     @Test
@@ -632,12 +631,16 @@ class CorpusServiceTest {
     void listBindings_returnsProjectBindings() {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, USER_ID))
                 .thenReturn(true);
-        CorpusBinding b1 = new CorpusBinding(TENANT_ID, PROJECT_ID, "c1", USER_ID);
-        CorpusBinding b2 = new CorpusBinding(TENANT_ID, PROJECT_ID, "c2", USER_ID);
+        var first = new Corpus(TENANT_ID, USER_ID, null, "Personal", null, CorpusScope.USER_PRIVATE);
+        var second = new Corpus(TENANT_ID, null, null, "Shared", null, CorpusScope.TENANT_SHARED);
+        CorpusBinding b1 = new CorpusBinding(TENANT_ID, PROJECT_ID, first.getId(), USER_ID);
+        CorpusBinding b2 = new CorpusBinding(TENANT_ID, PROJECT_ID, second.getId(), USER_ID);
+        when(corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(TENANT_ID,
+                List.of(first.getId(), second.getId()))).thenReturn(List.of(first, second));
         when(corpusBindingRepository.findAllByProjectIdAndTenantId(PROJECT_ID, TENANT_ID))
                 .thenReturn(List.of(b1, b2));
 
-        List<CorpusBinding> bindings = service.listBindings(
+        var bindings = service.listBindings(
                 TENANT_ID, USER_ID, Role.USER, PROJECT_ID);
 
         assertThat(bindings).hasSize(2);

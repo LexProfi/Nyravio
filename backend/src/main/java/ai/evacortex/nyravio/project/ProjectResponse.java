@@ -22,6 +22,8 @@ public record ProjectResponse(
         String name,
         String description,
         boolean archived,
+        boolean deletionRequested,
+        boolean managementOnly,
         String settings,
         String systemPrompt,
         long memberCount,
@@ -29,12 +31,18 @@ public record ProjectResponse(
         Instant updatedAt) {
 
     public static ProjectResponse from(Project project, long memberCount) {
+        return from(project, memberCount, false);
+    }
+
+    static ProjectResponse from(Project project, long memberCount, boolean managementOnly) {
         return new ProjectResponse(
                 project.getId(),
                 project.getOwnerId(),
                 project.getName(),
                 project.getDescription(),
                 project.isArchived(),
+                project.isDeletionRequested(),
+                managementOnly,
                 project.getSettings(),
                 project.getSystemPrompt(),
                 memberCount,

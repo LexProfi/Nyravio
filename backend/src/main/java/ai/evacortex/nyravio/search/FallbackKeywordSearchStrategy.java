@@ -109,7 +109,7 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
         sql.append("JOIN chat_threads ct ON ct.id = cm.thread_id ");
         sql.append("WHERE cm.thread_id = :threadId ");
         sql.append("AND ct.tenant_id = :tenantId ");
-        sql.append("AND ct.owner_id = :userId ");
+        sql.append("AND ct.owner_id = :userId ").append(ai.evacortex.nyravio.chat.ThreadRepository.SEARCH_SCOPE);
         sql.append("AND (");
         for (int i = 0; i < terms.length; i++) {
             if (i > 0) {

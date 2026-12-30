@@ -47,6 +47,6 @@ final class PublicationDocumentAccess implements PublicationAccess {
     public boolean permitted(String tenant, String owner, String project, List<Document> dependencies) {
         var refs = dependencies.stream().map(d -> new ResponseProvenance.Document(
                 d.chunk(), d.version(), d.length(), List.of(), false)).toList();
-        return documents.sources(tenant, owner, project, refs).size() == refs.size();
+        return documents.sources(tenant, owner, project, refs, true).size() == refs.size();
     }
 }

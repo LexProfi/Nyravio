@@ -54,6 +54,26 @@ public class CorpusBindingController {
                 .body(CorpusBindingResponse.from(binding));
     }
 
+    @PostMapping("/{corpusId}/project-use")
+    public ResponseEntity<Void> allowUse(@PathVariable String projectId, @PathVariable String corpusId,
+                                          HttpServletRequest request) {
+        return changeUse(projectId, corpusId, request, true);
+    }
+
+    @DeleteMapping("/{corpusId}/project-use")
+    public ResponseEntity<Void> withdrawUse(@PathVariable String projectId, @PathVariable String corpusId,
+                                             HttpServletRequest request) {
+        return changeUse(projectId, corpusId, request, false);
+    }
+
+    private ResponseEntity<Void> changeUse(String projectId, String corpusId, HttpServletRequest request,
+                                            boolean allow) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        corpusService.setProjectUse(claims.tenantId(), claims.subject(), projectId, corpusId, allow);
+        return ResponseEntity.noContent().build();
+    }
+
     @DeleteMapping("/{corpusId}")
     public ResponseEntity<Void> deleteBinding(
             @PathVariable String projectId,
@@ -78,10 +98,7 @@ public class CorpusBindingController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         List<CorpusBindingResponse> bindings = corpusService.listBindings(
-                claims.tenantId(), claims.subject(), claims.role(), projectId)
-                .stream()
-                .map(CorpusBindingResponse::from)
-                .toList();
+                claims.tenantId(), claims.subject(), claims.role(), projectId);
         return ResponseEntity.ok(bindings);
     }
 

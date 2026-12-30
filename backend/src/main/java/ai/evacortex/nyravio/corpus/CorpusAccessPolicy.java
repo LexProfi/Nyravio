@@ -16,6 +16,11 @@ package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
 /**
@@ -52,8 +57,8 @@ public class CorpusAccessPolicy {
             case USER_PRIVATE -> userId != null && userId.equals(corpus.getOwnerId());
             case PROJECT_PRIVATE -> {
                 boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
-                yield isAdmin || projectAccessPolicy.canAccess(
-                        corpus.getTenantId(), userId, corpus.getProjectId());
+                yield corpus.getProjectId() != null && (isAdmin || projectAccessPolicy.canAccess(
+                        corpus.getTenantId(), userId, corpus.getProjectId()));
             }
         };
     }
@@ -81,5 +86,31 @@ public class CorpusAccessPolicy {
             case PROJECT_PRIVATE -> projectId != null
                     && projectId.equals(corpus.getProjectId());
         };
+    }
+
+    /** The destination has already been checked. A binding is never itself a grant. */
+    Set<String> eligibleBindings(String tenant, String reader, String destination,
+                                 List<CorpusBinding> bindings, Collection<Corpus> sources) {
+        Map<String, CorpusBinding> byId = bindings.stream()
+                .filter(b -> tenant.equals(b.getTenantId()) && destination.equals(b.getProjectId()))
+                .collect(Collectors.toMap(CorpusBinding::getCorpusId, b -> b));
+        var candidates = sources.stream().filter(c -> tenant.equals(c.getTenantId()) && c.isEnabled()
+                && byId.containsKey(c.getId())).toList();
+        var checks = new java.util.HashMap<String, ProjectAccessPolicy.ProjectGrant>();
+        for (Corpus c : candidates) {
+            if (c.getScope() == CorpusScope.PROJECT_PRIVATE && c.getProjectId() != null) {
+                checks.put(c.getId(), new ProjectAccessPolicy.ProjectGrant(c.getProjectId(), reader));
+            } else if (c.getScope() == CorpusScope.USER_PRIVATE && c.getOwnerId() != null
+                    && !c.getOwnerId().equals(reader)
+                    && c.getOwnerId().equals(byId.get(c.getId()).getGrantedBy())) {
+                checks.put(c.getId(), new ProjectAccessPolicy.ProjectGrant(destination, c.getOwnerId()));
+            }
+        }
+        var permitted = checks.isEmpty() ? Set.of() : projectAccessPolicy.filterAccessible(
+                tenant, checks.values().stream().distinct().toList());
+        return candidates.stream().filter(c -> c.getScope() == CorpusScope.TENANT_SHARED
+                        || c.getScope() == CorpusScope.USER_PRIVATE && reader.equals(c.getOwnerId())
+                        || checks.containsKey(c.getId()) && permitted.contains(checks.get(c.getId())))
+                .map(Corpus::getId).collect(Collectors.toSet());
     }
 }
