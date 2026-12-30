@@ -327,9 +327,9 @@ test('share link is current in the open dialog and survives reopening', async ({
 					changes: [
 						{
 							status: 'Changed',
-							before: { role: 'ASSISTANT', content: 'Old', reactions: [] },
+							before: { role: 'assistant', content: 'Old', reactions: [] },
 							after: {
-								role: 'ASSISTANT',
+								role: 'assistant',
 								content: 'Proposed text',
 								reactions: [],
 								canvases: [{ title: 'Report', version: 2, content: '<script>private</script>' }]

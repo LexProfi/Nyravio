@@ -365,6 +365,8 @@ test('public share exposes the conversation only until revocation', async ({ pag
 	await turn(page, reply.id, 'Public answer');
 	await actions(page, 'Share');
 	await page.getByText('Review publication').click();
+	await expect(page.getByText('Added · User', { exact: true })).toBeVisible();
+	await expect(page.getByText('Added · Assistant', { exact: true })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Proposed public content' })).toContainText(
 		'Public answer'
 	);

@@ -138,7 +138,7 @@ export interface ChatMessage {
 
 export interface SharedChatMessage {
 	canvases?: { title: string | null; content: string; version: number }[];
-	role: 'USER' | 'ASSISTANT';
+	role: 'user' | 'assistant';
 	content: string;
 	finishReason: string | null;
 	createdAt: string;

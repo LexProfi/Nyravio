@@ -42,7 +42,10 @@ vi.mock('#lib/chat/store.svelte.ts', () => ({
 		reviewSharing: vi.fn(async () => ({
 			title: 'Proposed',
 			previousTitle: 'Existing',
-			changes: [],
+			changes: ['user', 'assistant'].map((role) => ({
+				status: 'Added',
+				after: { role, content: 'Message', reactions: [] }
+			})),
 			confirmation: 'test'
 		}))
 	}
@@ -52,6 +55,8 @@ it('keeps the reviewed proposal on a same-thread refresh and clears it when swit
 	const view = render(ShareDialog, props);
 	await fireEvent.click(await screen.findByText('Update snapshot'));
 	await screen.findByText('Confirm update');
+	expect(screen.getByText('Added · User')).toBeTruthy();
+	expect(screen.getByText('Added · Assistant')).toBeTruthy();
 	await view.rerender({ ...props, thread: { ...props.thread, title: 'Refreshed' } });
 	expect(screen.getByText('Confirm update')).toBeTruthy();
 	credentials.set(1);

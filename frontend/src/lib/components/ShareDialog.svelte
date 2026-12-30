@@ -311,7 +311,7 @@
 				{#each proposal.changes as item, n (n)}
 					<details open={item.status !== 'Unchanged'}>
 						<summary
-							>{item.status} · {(item.after ?? item.before)?.role === 'USER'
+							>{item.status} · {(item.after ?? item.before)?.role === 'user'
 								? 'User'
 								: 'Assistant'}</summary
 						>
