@@ -396,3 +396,38 @@ on collapse. Follow a conversation link to locate its message in the active
 branch. Permission changes can make a reference unavailable. A partial
 history indicator means bounded tracking omitted some details. Older answers
 may only have web results and in-text links.
+
+## Tool permissions
+
+The time to decide ends at the earlier of the approval deadline and the
+request deadline. Each queued action waits for its predecessor to finish
+before its own decision window starts. Opening the permission menu does
+not approve the action.
+
+- **Allow once** authorizes the displayed call.
+- **Allow for this conversation** allows the same personal tool and
+  connection with potentially different inputs in this conversation for
+  up to 24 hours. It leaves saved preferences unchanged.
+- **Always allow** saves trust across conversations until revoked or the
+  connection changes. Manage permissions in Settings under Tools.
+
+The administrator can require confirmation on every call, disable trust
+levels, or disable persistent trust while permitting conversation grants.
+These restrictions take precedence over saved preferences. A mandatory
+approval still requires a decision. Revoking a tool clears its saved and
+temporary permissions. During upgrade, previous Session preferences reset
+to Ask with a notice in Settings. Legacy grants without independently
+verifiable scope are discarded. Review and grant access again if needed.
+
+Decline closes one decision. Expiry also prevents execution. Both block
+dependent actions. Cancel all ends the sequence, including queued calls.
+Stop interrupts the generation. Neither rolls back an operation already
+sent. Check Activity before repeating an operation with an unknown outcome.
+
+The approval stream includes an absolute deadline in Unix milliseconds
+(`expires_at`) and a `trust_ceiling`. Send `APPROVED`, `REJECTED` or
+`CANCELLED` to `POST /api/tool-approvals/{id}`. Only approval can carry
+an optional `trustLevelGrant` of `SESSION` or `ALWAYS`. After a lost
+response, check `GET /api/tool-approvals/{id}` for the decision. Approval
+alone does not establish the outcome of execution. Recovery of the full
+prompt requires the original live execution on the serving instance.

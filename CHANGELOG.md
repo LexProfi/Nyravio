@@ -10,6 +10,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Security
 
+- Administrative settings require an explicit revision for every save, reset and deletion. Conflicts preserve local edits. Upgrade API clients together with the server.
+- Conversation permissions for personal tools now expire independently of saved trust. Legacy conversation preferences reset to Ask. Review affected tools in Settings after upgrading. Approval prompts show the server deadline, and Cancel all stops the remaining sequence. See [tool permissions](docs/MODEL_TOOLS.md#tool-permissions).
+
 - Recheck recorded document dependencies in conversation history and Canvas before sending context to a model. Collection owners can withdraw permissions while a project is archived. Users can find archived projects, review pending deletions as administrators and forget their own inaccessible project memories.
 
 - [Project permissions](docs/PROJECTS.md) now check current membership for private conversations and bound sources. Personal collections require separate consent for project use. Owners request permanent deletion for administrator confirmation. Upgrade the server and client together.

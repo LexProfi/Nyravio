@@ -17,5 +17,6 @@ package ai.evacortex.nyravio.toolserver;
 public enum ApprovalDecision {
     APPROVED,
     REJECTED,
+    EXPIRED,
     CANCELLED
 }

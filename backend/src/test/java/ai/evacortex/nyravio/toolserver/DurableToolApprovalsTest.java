@@ -121,4 +121,19 @@ class DurableToolApprovalsTest {
         approvals.expire();
         assertThat(approvals.get(expired).state()).isEqualTo("EXPIRED");
     }
+
+    @Test
+    void sequenceCancellationIsOwnedAndRepeatable() {
+        String id = UUID.randomUUID().toString();
+        approvals.create(id, new ApprovalRequest(id, "chat", "test-tenant", "alice",
+                "shared::write", null, "{}", "server", false), Instant.now().plusSeconds(60));
+        assertThatThrownBy(() -> approvals.decide(id, "test-tenant", "bob", ApprovalDecision.CANCELLED))
+                .isInstanceOf(IllegalStateException.class);
+        for (int i = 0; i < 2; i++) {
+            approvals.decide(id, "test-tenant", "alice", ApprovalDecision.CANCELLED);
+            assertThat(approvals.get(id).decision()).isEqualTo(ApprovalDecision.CANCELLED);
+        }
+        assertThatThrownBy(() -> approvals.decide(id, "test-tenant", "alice", ApprovalDecision.APPROVED))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

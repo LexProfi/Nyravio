@@ -40,6 +40,21 @@
 		oneditregenerateprompt?: (prompt: string) => void;
 	} = $props();
 
+	function failureMessage(call: ToolCallInfo) {
+		switch (call.result) {
+			case 'Denied: Tool execution was rejected by user':
+				return 'Action declined.';
+			case 'Denied: Tool execution was cancelled':
+				return 'Action cancelled.';
+			case 'Denied: Tool approval expired':
+				return 'Approval expired.';
+			case 'Denied: Sequence cancelled before execution':
+				return 'Skipped after cancellation.';
+		}
+		if (call.error === 'Rejected by user') return 'Action declined.';
+		if (call.error === 'Cancelled by user') return 'Action cancelled.';
+		return 'An action could not be completed.';
+	}
 	const outcome = $derived(memoryOutcome(toolCall));
 	const imageResult = $derived(
 		toolCall.name === GENERATE_IMAGE_TOOL && toolCall.result
@@ -59,14 +74,7 @@
 		oneditregenerate={oneditregenerateprompt}
 	/>
 {:else if toolCall.status === 'failed' || outcome?.failure}
-	<small class="failure" role="alert"
-		>{outcome?.failure ??
-			(toolCall.error === 'Rejected by user'
-				? 'Action declined.'
-				: toolCall.error === 'Cancelled by user'
-					? 'Action cancelled.'
-					: 'An action could not be completed.')}</small
-	>
+	<small class="failure" role="alert">{outcome?.failure ?? failureMessage(toolCall)}</small>
 {:else if outcome?.label === 'Clarification needed'}
 	<small>Clarification needed</small>
 {/if}

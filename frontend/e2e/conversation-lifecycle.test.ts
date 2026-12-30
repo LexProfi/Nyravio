@@ -1090,7 +1090,8 @@ test('approval decisions keep the panel and redact failed tool diagnostics', asy
 				tool_name: name,
 				arguments: '{}',
 				server_name: 'Calendar',
-				is_personal: true
+				is_personal: true,
+				trust_ceiling: 'ALWAYS'
 			}
 		});
 		await expect(page.locator('.approval-panel')).toBeVisible();
@@ -1210,6 +1211,7 @@ test('approval queue resets scope, handles failed submission and cancels outstan
 	const { send, emit } = await workspace(page);
 	const decisions: unknown[] = [];
 	await page.route('**/api/tool-approvals/*', (r) => {
+		if (r.request().method() === 'GET') return r.fulfill({ json: { state: 'PENDING' } });
 		decisions.push(r.request().postDataJSON());
 		return r.fulfill({ status: decisions.length === 1 ? 409 : 204 });
 	});
@@ -1226,7 +1228,8 @@ test('approval queue resets scope, handles failed submission and cancels outstan
 				tool_name: name,
 				server_name: 'Archive',
 				arguments: JSON.stringify({ query: 'Aurora ' + i }),
-				is_personal: true
+				is_personal: true,
+				trust_ceiling: 'ALWAYS'
 			}
 		});
 	}
@@ -1283,7 +1286,8 @@ for (const width of [360, 390]) {
 					server_name: 'Archive',
 					arguments: JSON.stringify({ path }),
 					tool_description: path,
-					is_personal: true
+					is_personal: true,
+					trust_ceiling: 'ALWAYS'
 				}
 			});
 			const panel = page.locator('.approval-panel');

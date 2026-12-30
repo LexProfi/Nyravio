@@ -20,6 +20,8 @@
 	import { startMcpOAuth } from '#lib/personalToolServers/api.ts';
 	import {
 		listTrustPreferences,
+		trustPolicy,
+		revokeTrust,
 		setTrustPreference,
 		revokeAllTrust
 	} from '#lib/personalToolServers/approvalApi.ts';
@@ -94,7 +96,9 @@
 
 	const canSave = $derived(formDisplayName.trim().length > 0 && formEndpoint.trim().length > 0);
 	const atLimit = $derived(personalToolServerStore.servers.length >= MAX_SERVERS);
-	const hasTrustPreferences = $derived(trustPreferences.length > 0);
+	let temporary = $state<string[]>([]);
+	let ceiling = $state<TrustLevel>('ASK');
+	const hasTrustPreferences = $derived(trustPreferences.length > 0 || temporary.length > 0);
 
 	onMount(() => {
 		personalToolServerStore.loadServers();
@@ -104,6 +108,9 @@
 	async function loadTrustPreferences() {
 		try {
 			trustPreferences = await listTrustPreferences();
+			const policy = await trustPolicy();
+			temporary = policy.temporaryTools ?? [];
+			ceiling = policy.ceiling ?? 'ASK';
 		} catch {
 			// non-fatal
 		}
@@ -118,20 +125,9 @@
 	async function handleTrustChange(serverName: string, toolName: string, level: TrustLevel) {
 		const qualified = `personal::${serverName}::${toolName}`;
 		try {
-			await setTrustPreference(qualified, level);
-			const existing = trustPreferences.find((p) => p.qualifiedToolName === qualified);
-			if (existing) {
-				trustPreferences = trustPreferences.map((p) =>
-					p.qualifiedToolName === qualified
-						? { ...p, trustLevel: level, updatedAt: new Date().toISOString() }
-						: p
-				);
-			} else {
-				trustPreferences = [
-					...trustPreferences,
-					{ qualifiedToolName: qualified, trustLevel: level, updatedAt: new Date().toISOString() }
-				];
-			}
+			if (level === 'ASK') await revokeTrust(qualified);
+			else await setTrustPreference(qualified, level);
+			await loadTrustPreferences();
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to update trust level');
 		}
@@ -141,6 +137,7 @@
 		clearingTrust = true;
 		try {
 			await revokeAllTrust();
+			temporary = [];
 			trustPreferences = [];
 			toast.success('All trust preferences cleared');
 		} catch (err) {
@@ -578,8 +575,12 @@
 														)}
 												>
 													<option value="ASK">Ask every time</option>
-													<option value="SESSION">Per conversation</option>
-													<option value="ALWAYS">Always allow</option>
+													{#if ceiling === 'ALWAYS' || getTrustForTool(serverDisplayName, tool.name) === 'ALWAYS'}
+														<option value="ALWAYS" disabled={ceiling !== 'ALWAYS'}
+															>{ceiling === 'ALWAYS'
+																? 'Always allow'
+																: 'Always (restricted)'}</option
+														>{/if}
 												</select>
 											</div>
 											{#if expandedSchemas.has(tool.name) && tool.inputSchema}
@@ -625,8 +626,29 @@
 					>
 				</div>
 				<p class="trust-section-desc">
-					Tools with "Always allow" or "Per conversation" trust skip the approval prompt.
+					Required approvals still apply. Revoking permission affects future calls.
 				</p>
+				{#if trustPreferences.some((pref) => pref.sessionReset)}
+					<p>
+						Previous per-conversation preferences were reset to Ask. Approve a new conversation when
+						prompted.
+					</p>
+				{/if}
+				{#each temporary as name (name)}
+					<Button
+						variant="secondary"
+						size="sm"
+						onclick={async () => {
+							try {
+								await revokeTrust(name);
+								await loadTrustPreferences();
+							} catch {
+								toast.error('Could not revoke permission');
+							}
+						}}>Revoke all permissions for {name}</Button
+					>
+				{/each}
+				<p>Clear temporary and persistent permissions for all tools.</p>
 				<Button variant="secondary" size="sm" onclick={handleClearAllTrust} loading={clearingTrust}>
 					Clear all trust preferences
 				</Button>

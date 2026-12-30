@@ -295,13 +295,18 @@ public class ToolLoopOrchestrator {
         int concurrency = dispatchConcurrency(calls, accumulator.validatedRequest());
         ToolCallResult[] ordered = new ToolCallResult[calls.size()];
         AtomicBoolean failed = new AtomicBoolean();
+        AtomicBoolean cancelled = new AtomicBoolean();
         Flux<StreamEvent> operations = Flux.range(0, calls.size())
                 .flatMapSequential(index -> {
                     var call = calls.get(index);
-                    if (!iterationContext.executionControl().isActive()
+                    if (cancelled.get() || !iterationContext.executionControl().isActive()
                             || failed.get() && !dispatcher.canRunConcurrently(call.name())) {
                         ordered[index] = new ToolCallResult.Denied(call.toolCallId(), call.name(),
-                                "Not executed because an earlier operation did not succeed");
+                                cancelled.get() ? "Sequence cancelled before execution"
+                                        : "Not executed because an earlier operation did not succeed");
+                        if (iterationContext.dispatchedFacts() != null) {
+                            iterationContext.dispatchedFacts().provenance().tool(ordered[index], System.nanoTime(), false);
+                        }
                         return Flux.<StreamEvent>just(toolResult(ordered[index]));
                     }
 
@@ -322,6 +327,9 @@ public class ToolLoopOrchestrator {
                                                     started.get(), result instanceof ToolCallResult.ApprovalPending);
                                         }
                                         ordered[index] = terminal;
+                                        if (terminal instanceof ToolCallResult.Denied denied && denied.cancelSequence()) {
+                                            cancelled.set(true);
+                                        }
                                         if (terminal instanceof ToolCallResult.Denied
                                                 || terminal instanceof ToolCallResult.Failure) {
                                             failed.set(true);
@@ -334,6 +342,12 @@ public class ToolLoopOrchestrator {
                                     })));
                 }, concurrency, 1);
         Flux<StreamEvent> dispatchAndRecurse = operations.concatWith(Flux.defer(() -> {
+            if (cancelled.get()) {
+                return Flux.just(new StreamEvent.StatusEvent(null, "tool_execution",
+                                "Sequence cancelled", StatusPhase.COMPLETED),
+                        new StreamEvent.ContentDelta("Action sequence cancelled. Check Activity for earlier results."),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null));
+            }
             List<ToolCallResult> results = List.of(ordered);
             ChatCompletionRequest validated = accumulator.validatedRequest();
             ChatCompletionRequest followUp = validated != null
@@ -390,7 +404,7 @@ public class ToolLoopOrchestrator {
         var request = pending.request();
         var notification = new StreamEvent.ApprovalRequired(pending.approvalId(), pending.toolName(),
                 request.toolDescription(), request.arguments(), request.serverDisplayName(),
-                request.personal(), pending.toolCallId());
+                request.personal(), pending.toolCallId(), request.expiresAt(), request.trustCeiling());
         // ExecutionControl owns cancellation. Cancelling the dependent future directly can
         // suppress the dispatcher's terminal ledger transition on disconnect.
         Mono<ToolCallResult> resolution = Mono.fromFuture(pending.resolvedFuture(), true)

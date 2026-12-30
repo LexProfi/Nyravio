@@ -108,9 +108,13 @@ public class PersonalToolServerConfigService {
         return readBoolean("complianceVisible", false);
     }
 
+    public boolean isPersistentTrustDisabled() {
+        return !readBoolean("persistentTrustEnabled", true);
+    }
+
     public java.util.Map<String, Object> defaults() {
         return java.util.Map.of("enabled", singleTenant, "maxServersPerUser", DEFAULT_MAX_SERVERS,
-                "blanketApprovalRequired", !singleTenant, "trustLevelsEnabled", true,
+                "blanketApprovalRequired", !singleTenant, "trustLevelsEnabled", true, "persistentTrustEnabled", true,
                 "adminAuditVisible", false, "complianceVisible", false);
     }
 
@@ -125,11 +129,12 @@ public class PersonalToolServerConfigService {
             if (node == null || node.isNull()) {
                 return defaultValue;
             }
-            return node.asBoolean();
+            if (!node.isBoolean()) return "blanketApprovalRequired".equals(field);
+            return node.booleanValue();
         } catch (Exception e) {
             log.warn("Failed to read personal-tool-servers config "
                     + "field '{}': {}", field, e.getMessage());
-            return defaultValue;
+            return "blanketApprovalRequired".equals(field);
         }
     }
 

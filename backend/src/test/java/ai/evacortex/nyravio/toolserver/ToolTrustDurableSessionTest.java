@@ -26,6 +26,7 @@ class ToolTrustDurableSessionTest {
         ToolTrustPreferenceRepository repo = mock(ToolTrustPreferenceRepository.class);
         PersonalToolServerConfigService config =
                 mock(PersonalToolServerConfigService.class);
+        when(config.isEnabled()).thenReturn(true);
         when(config.isTrustLevelsEnabled()).thenReturn(true);
         when(repo.findByTenantIdAndUserIdAndQualifiedToolName(
                 any(), any(), any()))
@@ -37,7 +38,7 @@ class ToolTrustDurableSessionTest {
         ToolTrustService replicaB = new ToolTrustService(repo, config, jdbc);
         assertThat(replicaB.getEffectiveTrust(
                 "test-tenant", "alice", conversation, tool, fingerprint))
-                .isEqualTo(TrustLevel.SESSION);
+                .isEqualTo(TrustLevel.ASK);
         replicaA.grantSessionTrust(
                 "test-tenant", "alice", conversation, tool, fingerprint);
         assertThat(replicaB.getEffectiveTrust(
@@ -46,21 +47,29 @@ class ToolTrustDurableSessionTest {
 
         assertThat(replicaB.getEffectiveTrust(
                 "test-tenant", "bob", conversation, tool, fingerprint))
-                .isEqualTo(TrustLevel.SESSION);
+                .isEqualTo(TrustLevel.ASK);
         assertThat(replicaB.getEffectiveTrust(
                 "unrelated-tenant", "alice", conversation, tool, fingerprint))
-                .isEqualTo(TrustLevel.SESSION);
+                .isEqualTo(TrustLevel.ASK);
         assertThat(replicaB.getEffectiveTrust(
                 "test-tenant", "alice", conversation + "-new", tool, fingerprint))
-                .isEqualTo(TrustLevel.SESSION);
+                .isEqualTo(TrustLevel.ASK);
         assertThat(replicaB.getEffectiveTrust(
                 "test-tenant", "alice", conversation, tool, "e".repeat(64)))
                 .isEqualTo(TrustLevel.ASK);
 
+        when(config.isBlanketApprovalRequired()).thenReturn(true);
+        assertThat(replicaB.getEffectiveTrust("test-tenant", "alice", conversation, tool, fingerprint))
+                .isEqualTo(TrustLevel.ASK);
+        when(config.isBlanketApprovalRequired()).thenReturn(false);
+        jdbc.update("UPDATE tool_trust_session_grants SET expires_at=CURRENT_TIMESTAMP WHERE conversation_id=?", conversation);
+        assertThat(replicaB.getEffectiveTrust("test-tenant", "alice", conversation, tool, fingerprint))
+                .isEqualTo(TrustLevel.ASK);
+        replicaA.grantSessionTrust("test-tenant", "alice", conversation, tool, fingerprint);
         replicaA.revokeTrust("test-tenant", "alice", tool);
         assertThat(replicaB.getEffectiveTrust(
                 "test-tenant", "alice", conversation, tool, fingerprint))
-                .isEqualTo(TrustLevel.SESSION);
+                .isEqualTo(TrustLevel.ASK);
     }
 
     @Test

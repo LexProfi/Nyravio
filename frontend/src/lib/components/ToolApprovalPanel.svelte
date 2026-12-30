@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
+	import { approvalStatus } from '#lib/personalToolServers/approvalApi.ts';
 	import { tick } from 'svelte';
 	import { displayParameter, presentApproval } from '#lib/chat/approval.ts';
 	import Button from './Button.svelte';
@@ -34,12 +35,12 @@
 
 	const uid = $props.id();
 	const view = $derived(presentApproval(approval));
-	const options = [
+	const durations = [
 		{ value: 'ASK', label: 'Allow once', note: '' },
 		{
 			value: 'SESSION',
 			label: 'Allow for this conversation',
-			note: 'For this tool and connection, even with different inputs, for up to 24 hours. Saves a preference to ask once per conversation.'
+			note: 'For this tool and connection, even with different inputs, for up to 24 hours. Only in this conversation. You can revoke access in Settings.'
 		},
 		{
 			value: 'ALWAYS',
@@ -47,13 +48,55 @@
 			note: 'Allows future calls of this tool on this connection across conversations, even with different inputs. Policy may still require approval.'
 		}
 	] as const;
+	let offset = $state(0);
+	let now = $state(Date.now());
+	let terminal = $state('');
+	let limit = $state<TrustLevel>();
+	const ceiling = $derived(limit ?? approval.trustCeiling);
+	const options = $derived(
+		durations.slice(
+			0,
+			!view.personal ? 1 : ceiling === 'ALWAYS' ? 3 : ceiling === 'SESSION' ? 2 : 1
+		)
+	);
+	const seconds = $derived(
+		approval.expiresAt === undefined
+			? undefined
+			: Math.max(0, Math.ceil((approval.expiresAt - now - offset) / 1000))
+	);
+	$effect(() => {
+		const { approvalId, expiresAt } = approval;
+		terminal = '';
+		limit = undefined;
+		offset = 0;
+		if (!expiresAt) return;
+		let disposed = false;
+		async function sync() {
+			const start = Date.now();
+			const result = await approvalStatus(approvalId).catch(() => null);
+			if (!result || disposed) return;
+			now = Date.now();
+			offset = result.serverTime - Math.round((start + now) / 2);
+			terminal = result.state === 'PENDING' ? '' : result.state;
+			limit = result.ceiling;
+			if (choice !== 'ASK' && !options.some((o) => o.value === choice)) choice = 'ASK';
+		}
+		void sync();
+		window.addEventListener('focus', sync);
+		const timer = setInterval(() => (now = Date.now()), 1000);
+		return () => {
+			disposed = true;
+			clearInterval(timer);
+			window.removeEventListener('focus', sync);
+		};
+	});
 	let choice = $state<TrustLevel>('ASK');
 	let choosing = $state(false);
 	let override = $state<boolean>();
 	let sending = $state(false);
 	let panel: HTMLElement;
 	let toggle = $state<HTMLButtonElement>();
-	const busy = $derived(sending || approval.submitting);
+	const busy = $derived(sending || approval.submitting || seconds === 0 || !!terminal);
 	const expanded = $derived(override ?? (!view.summary && !view.rows));
 	const question = $derived(view.summary?.question ?? 'Allow an external action?');
 	const selected = $derived(options.find((o) => o.value === choice) ?? options[0]);
@@ -82,11 +125,11 @@
 		sending = true;
 		try {
 			if (action === 'allow')
-				await onapprove(id, view.personal && choice !== 'ASK' ? choice : undefined);
+				await onapprove(id, view.personal && selected.value !== 'ASK' ? selected.value : undefined);
 			else if (action === 'decline') await onreject(id);
 			else await oncancelall();
 		} finally {
-			if (id === approval.approvalId) sending = false;
+			if (id === approval?.approvalId) sending = false;
 			await tick();
 			if (focused && message?.isConnected && document.activeElement === document.body)
 				message.querySelector<HTMLElement>('.approval-panel')?.focus({ preventScroll: true });
@@ -112,7 +155,7 @@
 	tabindex="-1"
 	aria-labelledby={uid + '-question'}
 	aria-describedby={uid + '-source'}
-	aria-busy={!!busy}
+	aria-busy={!!(sending || approval.submitting)}
 >
 	<div class="heading">
 		<strong id={uid + '-question'}>{question}</strong>
@@ -120,6 +163,18 @@
 			>{view.personal ? 'Personal service' : 'External service'}{#if view.service}
 				· <bdi>{view.service}</bdi>{/if}</span
 		>
+		{#if seconds !== undefined}
+			<span role="timer" aria-live="off"
+				>{terminal && terminal !== 'EXPIRED'
+					? 'Decision recorded'
+					: seconds
+						? 'Time to decide ' +
+							Math.floor(seconds / 60) +
+							':' +
+							String(seconds % 60).padStart(2, '0')
+						: 'Approval expired'}</span
+			>
+		{/if}
 	</div>
 	{#if view.summary}
 		<div class="summary">
@@ -166,14 +221,15 @@
 	{#if approval.decisionError}<div role="alert">{approval.decisionError}</div>{/if}
 	{#if choice !== 'ASK' && !choosing}<div id={uid + '-note'}>{selected.note}</div>{/if}
 	<div class="actions">
-		<div class="grant" class:split={view.personal}>
+		<div class="grant" class:split={options.length > 1}>
 			<Button
 				size="sm"
 				disabled={busy}
 				aria-describedby={choice !== 'ASK' && !choosing ? uid + '-note' : undefined}
-				onclick={() => decide('allow')}>{busy ? 'Sending…' : selected.label}</Button
+				onclick={() => decide('allow')}
+				>{sending || approval.submitting ? 'Sending…' : selected.label}</Button
 			>
-			{#if view.personal}
+			{#if options.length > 1}
 				<button
 					type="button"
 					bind:this={toggle}

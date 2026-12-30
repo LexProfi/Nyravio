@@ -51,9 +51,9 @@ class ToolTrustControllerTest {
         when(registry.isDiscoveredTool("test-tenant", "alice", "docs", "search"))
                 .thenReturn(true);
         controller.setTrust("personal::docs::search",
-                new TrustLevelRequest(TrustLevel.SESSION), request);
+                new TrustLevelRequest(TrustLevel.ALWAYS), request);
         verify(trust).grantPersistentTrust(
                 "test-tenant", "alice", "personal::docs::search",
-                TrustLevel.SESSION, "f".repeat(64));
+                TrustLevel.ALWAYS, "f".repeat(64));
     }
 }

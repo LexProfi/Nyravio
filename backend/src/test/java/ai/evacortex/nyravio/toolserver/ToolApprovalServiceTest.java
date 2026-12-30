@@ -96,7 +96,7 @@ class ToolApprovalServiceTest {
 
         verify(trustService).grantSessionTrust(
                 "conv-1", "personal::Gmail::send_email");
-        verify(trustService).grantPersistentTrust(
+        verify(trustService, org.mockito.Mockito.never()).grantPersistentTrust(
                 "t1", "user-1", "personal::Gmail::send_email", TrustLevel.SESSION);
     }
 
@@ -104,8 +104,7 @@ class ToolApprovalServiceTest {
     void optionalTrustStorageFailureDoesNotStrandCommittedApproval() {
         var handle = service.requestApproval(testRequest());
         org.mockito.Mockito.doThrow(new IllegalStateException("storage unavailable"))
-                .when(trustService).grantPersistentTrust(
-                        "t1", "user-1", "personal::Gmail::send_email", TrustLevel.SESSION);
+                .when(trustService).grantSessionTrust("conv-1", "personal::Gmail::send_email");
         service.submitDecision(handle.approvalId(),
                 new ApprovalDecisionRequest(
                         ApprovalDecision.APPROVED, TrustLevel.SESSION),
@@ -127,7 +126,7 @@ class ToolApprovalServiceTest {
                 "t1", "user-1",
                 "personal::Gmail::send_email",
                 TrustLevel.ALWAYS);
-        verify(trustService).grantSessionTrust(
+        verify(trustService, org.mockito.Mockito.never()).grantSessionTrust(
                 "conv-1", "personal::Gmail::send_email");
     }
 

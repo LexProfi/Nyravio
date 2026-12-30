@@ -60,6 +60,15 @@ public class ToolTrustController {
         return ResponseEntity.ok(prefs);
     }
 
+    public record Policy(TrustLevel ceiling, List<String> temporaryTools) {}
+
+    @GetMapping("/policy")
+    public Policy policy(HttpServletRequest request) {
+        var claims = requireClaims(request);
+        return new Policy(trustService.ceiling(),
+                trustService.temporaryTools(claims.tenantId(), claims.subject()));
+    }
+
     @PutMapping("/{qualifiedToolName}")
     public ResponseEntity<Void> setTrust(
             @PathVariable String qualifiedToolName,
@@ -70,10 +79,9 @@ public class ToolTrustController {
                 || personalRegistry == null) {
             throw new IllegalArgumentException("Trust can only be granted to active personal MCP tools");
         }
-        if (body.trustLevel() == null
-                || body.trustLevel() == TrustLevel.ASK) {
+        if (body.trustLevel() != TrustLevel.ALWAYS) {
             throw new IllegalArgumentException(
-                    "Trust level must be SESSION or ALWAYS");
+                    "Only Always can be saved as a preference");
         }
         ToolNameRouter.ParsedName parsed = ToolNameRouter.parse(qualifiedToolName);
         String name = PersonalToolRegistry.extractServerName(parsed.serverPrefix());

@@ -215,7 +215,12 @@ public class ToolApprovalService {
      */
     public PendingApprovalHandle requestApproval(
             ApprovalRequest request) {
+        return requestApproval(request, null);
+    }
 
+    public PendingApprovalHandle requestApproval(ApprovalRequest request, Instant limit) {
+        Instant timeout = Instant.now().plusSeconds(timeoutSeconds());
+        Instant expires = limit != null && limit.isBefore(timeout) ? limit : timeout;
         int maxPending = maxPending();
         int count = pendingCount.incrementAndGet();
         if (count > maxPending) {
@@ -249,8 +254,7 @@ public class ToolApprovalService {
 
         if (durable != null) {
             try {
-                durable.create(approvalId, enriched,
-                        Instant.now().plusSeconds(timeoutSeconds()));
+                durable.create(approvalId, enriched, expires);
             } catch (Exception e) {
                 pendingCount.decrementAndGet();
                 throw e;
@@ -259,9 +263,11 @@ public class ToolApprovalService {
 
         pending.put(approvalId, entry);
 
-        future.orTimeout(timeoutSeconds(), TimeUnit.SECONDS)
+        future.completeOnTimeout(ApprovalDecision.EXPIRED,
+                        Math.max(0, java.time.Duration.between(Instant.now(), expires).toMillis() + 1),
+                        TimeUnit.MILLISECONDS)
                 .whenComplete((decision, ex) -> {
-                    if (ex != null) {
+                    if (ex != null || decision == ApprovalDecision.EXPIRED) {
                         if (pending.remove(approvalId, entry)) {
                             pendingCount.decrementAndGet();
                         }
@@ -272,7 +278,7 @@ public class ToolApprovalService {
                 + "user={}", approvalId,
                 request.qualifiedToolName(), request.userId());
 
-        return new PendingApprovalHandle(approvalId, future);
+        return new PendingApprovalHandle(approvalId, future, expires);
     }
 
     /**
@@ -288,7 +294,7 @@ public class ToolApprovalService {
         if (callerTenantId == null || callerTenantId.isBlank()) {
             throw new IllegalArgumentException("callerTenantId is required for tenant isolation");
         }
-        if (decision == null || decision.decision() == null) {
+        if (decision == null || decision.decision() == null || decision.decision() == ApprovalDecision.EXPIRED) {
             throw new IllegalArgumentException("Approval decision is required");
         }
 
@@ -337,6 +343,14 @@ public class ToolApprovalService {
                     }
                 }
             }
+            if (decision.trustLevelGrant() != null) {
+                var row = durable.get(approvalId);
+                if (decision.decision() != ApprovalDecision.APPROVED || row == null || !row.personal()
+                        || decision.trustLevelGrant() == TrustLevel.ASK
+                        || !trustService.permits(decision.trustLevelGrant())) {
+                    throw new IllegalArgumentException("Trust grant unavailable for this approval");
+                }
+            }
             // DB CAS is the only authoritative decision across replicas.
             DurableToolApprovals.Row row = durable.decide(
                     approvalId, callerTenantId, callerUserId, decision.decision());
@@ -379,29 +393,17 @@ public class ToolApprovalService {
 
             String fingerprint = source.connectionFingerprint();
             if (grant == TrustLevel.SESSION) {
-                // SESSION is a persistent preference to require approval
-                // once per conversation. Without this preference, the
-                // effective trust resolver always returns ASK and ignores
-                // every session grant, including durable grants.
                 if (fingerprint == null) {
-                    trustService.grantPersistentTrust(
-                            tenantId, userId, toolName, TrustLevel.SESSION);
                     trustService.grantSessionTrust(conversationId, toolName);
                 } else {
-                    trustService.grantPersistentTrust(
-                            tenantId, userId, toolName, TrustLevel.SESSION, fingerprint);
-                    trustService.grantSessionTrust(tenantId, userId,
-                            conversationId, toolName, fingerprint);
+                    trustService.grantSessionTrust(tenantId, userId, conversationId, toolName, fingerprint);
                 }
             } else if (grant == TrustLevel.ALWAYS) {
                 if (fingerprint == null) {
                     trustService.grantPersistentTrust(tenantId, userId, toolName, grant);
-                    trustService.grantSessionTrust(conversationId, toolName);
                 } else {
                     trustService.grantPersistentTrust(
                             tenantId, userId, toolName, grant, fingerprint);
-                    trustService.grantSessionTrust(tenantId, userId,
-                            conversationId, toolName, fingerprint);
                 }
             }
         }
@@ -534,7 +536,37 @@ public class ToolApprovalService {
             ApprovalRequest request,
             Instant createdAt) {}
 
+    public record Prompt(String approvalId, String toolName, String toolDescription, String arguments,
+                         String serverName, boolean isPersonal, long expiresAt, TrustLevel trustCeiling) {}
+
+    public java.util.Optional<Prompt> prompt(String id, String tenant, String user, String conversation) {
+        var entry = pending.get(id);
+        if (entry == null || entry.future().isDone()) return java.util.Optional.empty();
+        var req = entry.request();
+        // A durable row alone cannot reconstruct arguments or an execution waiting for a decision.
+        if (!conversation.equals(req.conversationId()) || !tenant.equals(req.tenantId())
+                || !user.equals(req.userId()) || req.arguments() == null) return java.util.Optional.empty();
+        var current = status(id, tenant, user);
+        if (!"PENDING".equals(current.state())) return java.util.Optional.empty();
+        return java.util.Optional.of(new Prompt(id, req.qualifiedToolName(), req.toolDescription(), req.arguments(),
+                req.serverDisplayName(), req.personal(), current.expiresAt(), current.ceiling()));
+    }
+
+    public record Status(String state, long expiresAt, long serverTime, TrustLevel ceiling) {}
+
+    public Status status(String id, String tenant, String user) {
+        var row = durable.get(id);
+        if (row == null || !row.tenant().equals(tenant) || !row.user().equals(user)) {
+            throw new IllegalArgumentException("Approval unavailable");
+        }
+        long now = System.currentTimeMillis();
+        String state = "PENDING".equals(row.state()) && row.expires().toEpochMilli() <= now
+                ? "EXPIRED" : row.state();
+        return new Status(state, row.expires().toEpochMilli(), now,
+                row.personal() ? trustService.ceiling() : TrustLevel.ASK);
+    }
+
     public record PendingApprovalHandle(
             String approvalId,
-            CompletableFuture<ApprovalDecision> future) {}
+            CompletableFuture<ApprovalDecision> future, Instant expiresAt) {}
 }

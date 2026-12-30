@@ -31,6 +31,7 @@ function makeApproval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest
 		arguments: '{"to":"user@example.com","subject":"Hello"}',
 		serverName: 'Gmail',
 		isPersonal: true,
+		trustCeiling: 'ALWAYS',
 		...overrides
 	};
 }
@@ -53,6 +54,19 @@ function renderPanel(approval: ApprovalRequest = makeApproval()) {
 const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
 describe('ToolApprovalPanel', () => {
+	it('restricts choices to policy and disables an expired decision', async () => {
+		const { onapprove, unmount } = renderPanel(makeApproval({ trustCeiling: 'SESSION' }));
+		await click('Permission duration');
+		expect(screen.queryByLabelText('Always allow')).toBeNull();
+		expect(screen.getByLabelText('Allow for this conversation')).toBeTruthy();
+		expect(onapprove).not.toHaveBeenCalled();
+		unmount();
+		renderPanel(makeApproval({ trustCeiling: 'ASK', expiresAt: Date.now() - 1000 }));
+		expect(screen.queryByRole('button', { name: 'Permission duration' })).toBeNull();
+		expect(screen.getByRole('timer').textContent).toContain('expired');
+		expect((button('Allow once') as HTMLButtonElement).disabled).toBe(true);
+	});
+
 	it('identifies a personal service and recipients without raw parameters', async () => {
 		const request = makeApproval({
 			arguments:

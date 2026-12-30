@@ -14,7 +14,12 @@
  */
 
 import { api } from '#lib/api/client.ts';
-import type { ApprovalDecisionType, TrustLevel, ToolTrustPreference } from './types.ts';
+import type {
+	ApprovalRequest,
+	ApprovalDecisionType,
+	TrustLevel,
+	ToolTrustPreference
+} from './types.ts';
 
 export async function submitApprovalDecision(
 	approvalId: string,
@@ -25,6 +30,22 @@ export async function submitApprovalDecision(
 		decision,
 		trustLevelGrant: trustLevelGrant ?? null
 	});
+}
+
+export function recoverApproval(thread: string, id: string) {
+	return api.get<ApprovalRequest | undefined>(
+		`/api/tool-approvals/${encodeURIComponent(id)}/threads/${encodeURIComponent(thread)}`
+	);
+}
+
+export function approvalStatus(id: string) {
+	return api.get<{ state: string; expiresAt: number; serverTime: number; ceiling: TrustLevel }>(
+		`/api/tool-approvals/${encodeURIComponent(id)}`
+	);
+}
+
+export function trustPolicy() {
+	return api.get<{ ceiling: TrustLevel; temporaryTools: string[] }>('/api/user/tool-trust/policy');
 }
 
 export async function listTrustPreferences(): Promise<ToolTrustPreference[]> {
