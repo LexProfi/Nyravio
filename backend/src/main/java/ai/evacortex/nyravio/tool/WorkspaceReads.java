@@ -24,7 +24,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 class WorkspaceReads {
     record Scope(String tenant, String user, String project, String chat) {}
-    record Fragment(String messageId, String title, String date, String role, String text, int revision) {}
+    record Fragment(String messageId, String title, String date, String role, String text, int revision, @com.fasterxml.jackson.annotation.JsonIgnore String metadata) {}
     record Page(String identifier, String type, int version, int offset, int length, String text) {
         @com.fasterxml.jackson.annotation.JsonProperty("nextOffset")
         public Integer nextOffset() {
@@ -63,10 +63,10 @@ class WorkspaceReads {
     List<Fragment> hits(Scope scope, List<String> ids) {
         if (ids.isEmpty()) return List.of();
         return jdbc.query("""
-                select m.id, substring(t.title,1,100), m.created_at, m.role, substring(m.content,1,300), m.edit_count
+                select m.id, substring(t.title,1,100), m.created_at, m.role, substring(m.content,1,300), m.edit_count, m.metadata
                 """ + VISIBLE + " and m.id in (:ids)", params(scope).addValue("ids", ids),
                 (rs, i) -> new Fragment(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant().toString(),
-                        rs.getString(4), rs.getString(5), rs.getInt(6)));
+                        rs.getString(4), rs.getString(5), rs.getInt(6), rs.getString(7)));
     }
 
     List<Fragment> window(Scope scope, String anchor) {
@@ -83,7 +83,7 @@ class WorkspaceReads {
                 from near_hits h join chat_messages m on m.id=h.id order by h.created_at, h.id
                 """, params(scope).addValue("anchor", anchor),
                 (rs, i) -> new Fragment(rs.getString(1), null, rs.getTimestamp(2).toInstant().toString(),
-                        rs.getString(3), rs.getString(4), rs.getInt(5)));
+                        rs.getString(3), rs.getString(4), rs.getInt(5), null));
     }
 
     private static final String VISIBLE_ARTIFACTS = """
@@ -103,12 +103,12 @@ class WorkspaceReads {
         return params(scope).addValue("revision", historical, java.sql.Types.INTEGER).addValue("ids", identifiers);
     }
 
-    record Revision(String identifier, int version) {}
+    record Revision(String identifier, int version, String metadata) {}
 
     List<Revision> revisions(Scope scope, List<String> identifiers, Integer historical) {
-        return jdbc.query("select a.model_identifier,a.version " + VISIBLE_ARTIFACTS,
+        return jdbc.query("select a.model_identifier,a.version,m.metadata " + VISIBLE_ARTIFACTS,
                 artifactParams(scope, identifiers, historical),
-                (rs, i) -> new Revision(rs.getString(1), rs.getInt(2)));
+                (rs, i) -> new Revision(rs.getString(1), rs.getInt(2), rs.getString(3)));
     }
 
     List<Page> pages(Scope scope, List<String> identifiers, int offset) {

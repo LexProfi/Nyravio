@@ -32,7 +32,28 @@ public final class ResponseProvenance {
     public record Summary(List<Web> web, List<Round> rounds, List<Activity> activity, boolean limited) {}
     public record Document(String chunk, String version, int length, List<Integer> rounds, boolean cited) {}
     public record Conversation(String message, int revision, List<Integer> rounds) {}
-    public record References(String project, List<Document> documents, List<Conversation> conversations) {}
+    public record References(String project, List<Document> documents, List<Conversation> conversations,
+                             List<Document> inherited) {
+        public References(String project, List<Document> documents, List<Conversation> conversations) {
+            this(project, documents, conversations, List.of());
+        }
+
+        public List<Document> dependencies() {
+            if (inherited == null || inherited.isEmpty()) return documents;
+            return java.util.stream.Stream.concat(documents.stream(), inherited.stream()).distinct().toList();
+        }
+    }
+
+    public static List<Document> dependencies(String metadata, String project) {
+        var refs = references(metadata);
+        if (refs == null) return List.of();
+        if (!java.util.Objects.equals(project, refs.project()) && !refs.dependencies().isEmpty())
+            throw new IllegalStateException("Source scope changed");
+        return refs.dependencies();
+    }
+
+    // Indirect dependencies restrict reuse without creating citations or direct retrieval rounds.
+    private final Set<Document> inherited = new java.util.LinkedHashSet<>();
     public record Snapshot(Summary summary, References references) {}
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -177,6 +198,9 @@ public final class ResponseProvenance {
                     });
                 }
             }
+            for (var dependency : m.dependencies()) {
+                inherited.add(new Document(dependency.chunk(), dependency.version(), dependency.length(), List.of(), false));
+            }
             if (m.evidence() == null) continue;
             for (var hit : m.evidence().hits()) {
                 if (hit.extractionVersion() == null || hit.sourceOffset() == null) continue;
@@ -204,7 +228,7 @@ public final class ResponseProvenance {
     }
 
     synchronized Snapshot snapshot() {
-        if (operations.isEmpty() && documents.isEmpty() && sources.isEmpty()
+        if (operations.isEmpty() && inherited.isEmpty() && documents.isEmpty() && sources.isEmpty()
                 && conversations.values().stream().noneMatch(c -> !c.rounds().isEmpty())
                 && rounds.stream().noneMatch(r -> r.memory() > 0 || r.recalled() > 0)) return null;
         var docs = documents.values().stream().filter(d -> !d.rounds().isEmpty() || d.cited()).map(d -> new Document(d.chunk(), d.version(), d.length(),
@@ -212,7 +236,7 @@ public final class ResponseProvenance {
         var chats = conversations.values().stream().filter(c -> !c.rounds().isEmpty()).map(c -> new Conversation(c.message(), c.revision(),
                 List.copyOf(c.rounds()))).toList();
         return new Snapshot(new Summary(List.copyOf(sources.values()), List.copyOf(rounds), List.copyOf(operations), limited),
-                new References(project, docs, chats));
+                new References(project, docs, chats, List.copyOf(inherited)));
     }
 
     // Filter only at the SSE boundary. Citation-only changes must still reach persistence.

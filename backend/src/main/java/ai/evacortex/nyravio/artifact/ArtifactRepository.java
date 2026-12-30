@@ -74,6 +74,7 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
                          @Param("ids") Collection<String> ids);
 
     interface Selection extends Excerpt {
+        String getMetadata();
         String getTitle();
         String getLanguage();
         int getLatest();
@@ -81,7 +82,7 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
 
     @Query("""
             select a.modelIdentifier as identifier, a.type as type, a.version as version,
-                a.title as title, a.language as language, length(a.content) as total,
+                m.metadata as metadata, a.title as title, a.language as language, length(a.content) as total,
                 (select max(b.version) from Artifact b join ChatMessage n on n.id=b.messageId
                     and n.tenantId=b.tenantId and n.threadId=b.threadId
                     where b.artifactId=a.artifactId and b.threadId=a.threadId and b.tenantId=a.tenantId

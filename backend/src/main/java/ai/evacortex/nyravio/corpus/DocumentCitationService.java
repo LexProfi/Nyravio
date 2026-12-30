@@ -76,7 +76,7 @@ public class DocumentCitationService {
                 .collect(java.util.stream.Collectors.toSet());
     }
 
-    private boolean valid(DocumentChunkRepository.LiveChunk chunk,
+    static boolean valid(DocumentChunkRepository.LiveChunk chunk,
             Document ref) {
         return chunk != null && chunk.getExtractionVersion() != null
                 && chunk.getExtractionVersion().equals(ref.version()) && chunk.getSourceCodePointOffset() != null

@@ -25,6 +25,19 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
 class ResponseProvenanceTest {
+    @Test
+    void inheritedDependenciesRestrictFurtherReuseWithoutInventingDirectCitations() {
+        var doc = new ResponseProvenance.Document("chunk", "edition", 4, List.of(1), true);
+        var prior = new MessageEntry(LlmRole.ASSISTANT, "text", null, null).withDependencies(List.of(doc));
+        trace.accepted(request(prior, prior), 0);
+        var snapshot = trace.snapshot();
+        assertThat(snapshot.references().documents()).isEmpty();
+        var stored = ResponseProvenance.store(null, snapshot);
+        assertThat(ResponseProvenance.dependencies(stored, null)).containsExactly(
+                new ResponseProvenance.Document("chunk", "edition", 4, List.of(), false));
+        assertThat(new ObjectMapper().writeValueAsString(prior)).doesNotContain("chunk", "edition");
+    }
+
     private final ResponseProvenance trace = new ResponseProvenance();
 
     private ChatCompletionRequest request(MessageEntry... messages) {

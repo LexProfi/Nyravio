@@ -63,7 +63,7 @@ final class DocumentEvidenceDispatchStage implements PipelineStage {
 
     @Override
     public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
-        if (request.messages() == null || request.messages().stream().noneMatch(m -> m.evidence() != null)) {
+        if (request.messages() == null || request.messages().stream().noneMatch(m -> m.evidence() != null || !m.dependencies().isEmpty())) {
             return request;
         }
         String tenantId = route.tenantId();
@@ -76,7 +76,12 @@ final class DocumentEvidenceDispatchStage implements PipelineStage {
             if (metadata != null && metadata.userId() != null) {
                 mode = modeResolver.resolve(tenantId, request.modelIdentifier(), modelId);
                 Set<String> ids = new HashSet<>();
+                var derived = new HashSet<String>();
                 for (MessageEntry message : request.messages()) {
+                    for (var ref : message.dependencies()) {
+                        derived.add(ref.chunk());
+                        if (derived.size() > 512) throw new IllegalStateException("Too many document dependencies");
+                    }
                     var evidence = message.evidence();
                     if (evidence != null && tenantId.equals(evidence.tenantId()) && permits(mode, message)) {
                         for (var hit : evidence.hits()) {
@@ -86,6 +91,7 @@ final class DocumentEvidenceDispatchStage implements PipelineStage {
                         }
                     }
                 }
+                ids.addAll(derived);
                 live = search.revalidateEvidence(tenantId, metadata.userId(), metadata.projectId(), ids)
                         .stream().collect(Collectors.toMap(DocumentChunkRepository.LiveChunk::getChunkId,
                                 Function.identity()));
@@ -98,6 +104,15 @@ final class DocumentEvidenceDispatchStage implements PipelineStage {
         List<VectorSearchResult> admitted = new ArrayList<>();
         for (MessageEntry message : request.messages()) {
             var evidence = message.evidence();
+            if (!message.dependencies().isEmpty() && !authorized(message, live)) {
+                if (message.role() == LlmRole.TOOL || message.toolCalls() != null) {
+                    throw new IllegalStateException("Workspace context changed during generation");
+                }
+                if (message.role() == LlmRole.ASSISTANT) {
+                    messages.add(new MessageEntry(LlmRole.ASSISTANT, "[Previous assistant output unavailable]", null, null));
+                }
+                continue;
+            }
             if (evidence == null) {
                 messages.add(message);
                 continue;
@@ -132,6 +147,10 @@ final class DocumentEvidenceDispatchStage implements PipelineStage {
         return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(messages), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),
                 request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
+    private static boolean authorized(MessageEntry message, Map<String, DocumentChunkRepository.LiveChunk> live) {
+        return message.dependencies().stream().allMatch(ref -> DocumentCitationService.valid(live.get(ref.chunk()), ref));
     }
 
     private boolean permits(KnowledgeRetrievalMode mode, MessageEntry message) {

@@ -38,9 +38,9 @@ final class PublicationDocumentAccess implements PublicationAccess {
         if (!mapper.readTree(metadata).path("privateReferences").has("documents")) return List.of();
         var refs = mapper.treeToValue(mapper.readTree(metadata).get("privateReferences"),
                 ResponseProvenance.References.class);
-        if (refs == null || !refs.documents().isEmpty() && !Objects.equals(project, refs.project()))
+        if (refs == null || !refs.dependencies().isEmpty() && !Objects.equals(project, refs.project()))
             throw new ThreadNotFoundException();
-        return refs.documents().stream().map(d -> new Document(d.chunk(), d.version(), d.length())).toList();
+        return refs.dependencies().stream().map(d -> new Document(d.chunk(), d.version(), d.length())).toList();
     }
 
     @Override
