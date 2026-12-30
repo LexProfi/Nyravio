@@ -338,6 +338,8 @@ test('share link is current in the open dialog and survives reopening', async ({
 					]
 				}
 			});
+		if (route.request().url().includes('action=CREATE'))
+			expect(route.request().headers()['x-snapshot-review']).toBe(confirmation);
 		if (route.request().url().includes('action=UPDATE')) {
 			expect(route.request().headers()['x-snapshot-review']).toBe(confirmation);
 			if (stale) return route.fulfill({ status: 409, json: {} });
@@ -358,7 +360,14 @@ test('share link is current in the open dialog and survives reopening', async ({
 		await page.getByText('Share', { exact: true }).click();
 	};
 	await open();
-	await page.getByText('Create share link').click();
+	await page.getByText('Review publication').click();
+	await expect(page.getByRole('region', { name: 'Proposed public content' })).toContainText(
+		'Proposed text'
+	);
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(page.getByLabel('Share URL')).toHaveCount(0);
+	await page.getByText('Review publication').click();
+	await page.getByRole('button', { name: 'Confirm publication' }).click();
 	const url = page.getByLabel('Share URL');
 	await expect(url).toHaveValue(/\/shared\/view#published$/);
 	await page.getByText('Done', { exact: true }).click();

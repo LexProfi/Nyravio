@@ -28,6 +28,35 @@ test.describe('Shared thread (public view)', () => {
 		);
 	});
 
+	test('never combines pages from different revisions captured at the same instant', async ({
+		page
+	}) => {
+		await page.route('**/api/shared/view?*', (route) => {
+			const next = new URL(route.request().url()).searchParams.get('page') === '1';
+			if (next) expect(route.request().headers()['x-snapshot-revision']).toBe('first');
+			const updatedAt = '2026-11-01T02:03:04Z';
+			return route.fulfill({
+				json: {
+					thread: { title: 'Pages', updatedAt, snapshotRevision: next ? 'second' : 'first' },
+					more: !next,
+					content: [
+						{
+							role: 'user',
+							content: next ? 'Different edition' : 'First page',
+							createdAt: updatedAt,
+							reactions: []
+						}
+					]
+				}
+			});
+		});
+		await page.goto(routePath);
+		await expect(page.getByText('First page')).toBeVisible();
+		await page.getByRole('button', { name: 'Load more messages' }).click();
+		await expect(page.getByText('Failed to load shared conversation.')).toBeVisible();
+		await expect(page.getByText('Different edition')).toHaveCount(0);
+	});
+
 	test('renders shared thread with messages', async ({ page }) => {
 		await page.route('**/api/shared/view?*', (route) => {
 			expect(route.request().url().includes(example)).toBe(false);

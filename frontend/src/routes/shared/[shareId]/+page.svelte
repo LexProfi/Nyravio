@@ -19,7 +19,7 @@
 	import ChatMessageComponent from '#lib/components/ChatMessage.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
 	interface View {
-		thread: { updatedAt: string; title: string | null };
+		thread: { snapshotRevision: string; title: string | null };
 		content: SharedChatMessage[];
 		more: boolean;
 	}
@@ -43,7 +43,7 @@
 			const res = await fetch('/api/shared/view?page=' + index + '&size=50&sort=createdAt,asc', {
 				headers: {
 					'X-Share-Key': key,
-					...(index && thread ? { 'X-Snapshot-Time': thread.updatedAt } : {}),
+					...(index && thread ? { 'X-Snapshot-Revision': thread.snapshotRevision } : {}),
 					...(hint ? { 'X-Tenant-Id': decodeURIComponent(hint) } : {})
 				},
 				signal: controller.signal,
@@ -61,7 +61,10 @@
 			}
 			const result: View = await res.json();
 			if (controller.signal.aborted) return;
-			if (index && thread?.updatedAt !== result.thread.updatedAt) {
+			if (
+				index &&
+				(!thread?.snapshotRevision || thread.snapshotRevision !== result.thread.snapshotRevision)
+			) {
 				throw new Error('Snapshot changed');
 			}
 			thread = result.thread;

@@ -1469,15 +1469,23 @@ async function exportThread(threadId: string): Promise<void> {
 	URL.revokeObjectURL(objectUrl);
 }
 
-async function reviewSharing(threadId: string, state: Publication, includeCanvas: boolean) {
-	if (!state.publicationId || !threads.some((t) => t.id === threadId))
+async function reviewSharing(
+	threadId: string,
+	state: Publication,
+	includeCanvas: boolean,
+	operation: 'create' | 'update',
+	hours?: number
+) {
+	if ((operation === 'update' && !state.publicationId) || !threads.some((t) => t.id === threadId))
 		throw new Error('Unavailable publication');
 	const guard = authService.createSessionGuard();
 	const params = new SvelteURLSearchParams({
 		revision: String(state.policy.revision),
-		publicationId: state.publicationId,
 		includeCanvas: String(includeCanvas)
 	});
+	if (operation === 'update' && state.publicationId)
+		params.set('publicationId', state.publicationId);
+	if (operation === 'create' && hours !== undefined) params.set('expiresInHours', String(hours));
 	const result = await api.post<SnapshotReview>(
 		'/api/threads/' + threadId + '/share/review?' + params
 	);
@@ -1511,12 +1519,13 @@ async function updateSharing(
 		if (state) params.set('revision', String(state.policy.revision));
 		if (operation !== 'create' && state?.publicationId)
 			params.set('publicationId', state.publicationId);
-		if (operation === 'update' && !confirmation) throw new Error('Review required');
+		const publishing = operation === 'create' || operation === 'update';
+		if (publishing && !confirmation) throw new Error('Review required');
 		const result = await api.post<Publication>(
 			route + '?' + params,
 			undefined,
 			false,
-			operation === 'update' ? { 'X-Snapshot-Review': confirmation! } : undefined
+			publishing ? { 'X-Snapshot-Review': confirmation! } : undefined
 		);
 		if (!guard.isValid() || !result.shareId) throw new Error('Missing share link');
 		return result;

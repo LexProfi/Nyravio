@@ -364,7 +364,14 @@ test('public share exposes the conversation only until revocation', async ({ pag
 	const reply = await plan({ text: 'Public answer' }, { text: 'Private followup' });
 	await turn(page, reply.id, 'Public answer');
 	await actions(page, 'Share');
-	await page.getByText('Create share link').click();
+	await page.getByText('Review publication').click();
+	await expect(page.getByRole('region', { name: 'Proposed public content' })).toContainText(
+		'Public answer'
+	);
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(page.getByLabel('Share URL')).toHaveCount(0);
+	await page.getByText('Review publication').click();
+	await page.getByRole('button', { name: 'Confirm publication' }).click();
 	const link = page.getByLabel('Share URL');
 	await expect(link).toHaveValue(/\/shared\/.+/);
 	const guest = await browser.newPage();

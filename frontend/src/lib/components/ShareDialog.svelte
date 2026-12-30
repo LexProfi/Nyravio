@@ -44,7 +44,7 @@
 	let dialogRef: HTMLDivElement | undefined = $state(undefined);
 	let previouslyFocused: Element | null = $state(null);
 	let publication = $state<Publication>();
-	let review = $state<SnapshotReview>();
+	let review = $state<SnapshotReview & { operation: 'create' | 'update' }>();
 	let notice = $state('');
 	let busy = $state(false);
 	let copied = $state(false);
@@ -123,15 +123,21 @@
 		}, 1000);
 		return () => clearInterval(timer);
 	});
-	async function preview() {
+	async function preview(operation: 'create' | 'update') {
 		if (!thread || !publication || busy) return;
 		const ticket = generation;
 		busy = true;
 		notice = '';
 		try {
-			const next = await chatStore.reviewSharing(thread.id, publication, includeCanvas);
+			const next = await chatStore.reviewSharing(
+				thread.id,
+				publication,
+				includeCanvas,
+				operation,
+				hours
+			);
 			if (ticket === generation) {
-				review = next;
+				review = { ...next, operation };
 				dialogRef?.scrollTo(0, 0);
 			}
 		} catch {
@@ -175,9 +181,12 @@
 			}
 		} catch {
 			if (ticket !== generation) return;
-			if (action === 'update') {
+			if (action === 'update' || action === 'create') {
 				review = undefined;
-				notice = 'Update not confirmed. Review the latest snapshot again.';
+				notice =
+					action === 'create'
+						? 'Publication not confirmed. Review the conversation again.'
+						: 'Update not confirmed. Review the latest snapshot again.';
 			} else toast.error('Failed to ' + action + ' share link');
 			try {
 				const current = await api.get<Publication>('/api/threads/' + id + '/share');
@@ -277,12 +286,17 @@
 			<p role="alert">Sharing settings are unavailable. Reopen to try again.</p>
 		{:else if !publication}
 			<div class="share-loading"><Spinner size="sm" />Checking access…</div>
-		{:else if review && active}
+		{:else if review && (review.operation === 'create' || active)}
 			{@const proposal = review}
+			{@const creating = proposal.operation === 'create'}
 			<h3>Review snapshot</h3>
 			<p class="share-hint">
-				Anyone with the current link will see the proposed content immediately. The address and
-				expiry stay the same. Removed content may already have been copied.
+				{#if creating}
+					Anyone with the link will be able to read this snapshot for {hours ??
+						publication.policy.defaultHours} hours. Check the content before sharing. Later edits stay
+					private.
+				{:else}Anyone with the current link will see the proposed content immediately. The address
+					and expiry stay the same. Removed content may already have been copied.{/if}
 			</p>
 			<strong
 				>{proposal.changes.filter((c) => c.status === 'Added').length} added · {proposal.changes.filter(
@@ -290,7 +304,7 @@
 				).length} changed · {proposal.changes.filter((c) => c.status === 'Removed').length} removed</strong
 			>
 			<section class="review" aria-label="Proposed public content">
-				{#if proposal.previousTitle !== proposal.title}<p>
+				{#if !creating && proposal.previousTitle !== proposal.title}<p>
 						Previous title · {proposal.previousTitle ?? 'Untitled conversation'}
 					</p>{/if}
 				<h4>{proposal.title ?? 'Untitled conversation'}</h4>
@@ -311,8 +325,8 @@
 				<Button variant="secondary" disabled={busy} onclick={() => (review = undefined)}
 					>Cancel</Button
 				>
-				<Button variant="primary" disabled={busy} onclick={() => change('update')}
-					>Confirm update</Button
+				<Button variant="primary" disabled={busy} onclick={() => change(proposal.operation)}
+					>{creating ? 'Confirm publication' : 'Confirm update'}</Button
 				>
 			</div>
 		{:else}
@@ -360,7 +374,7 @@
 				>
 				{#if active}
 					<div class="choices">
-						<Button variant="secondary" size="sm" disabled={busy} onclick={preview}
+						<Button variant="secondary" size="sm" disabled={busy} onclick={() => preview('update')}
 							>Update snapshot</Button
 						>
 						{#if publication.snapshot}<span class="share-hint"
@@ -403,8 +417,8 @@
 						Replacing keeps the snapshot and expiration time, and invalidates the old link
 						immediately. Revoking stops future access. Copies already received cannot be recalled.
 					</p>
-				{:else}<Button variant="primary" disabled={busy || !valid} onclick={() => change('create')}
-						>Create share link</Button
+				{:else}<Button variant="primary" disabled={busy || !valid} onclick={() => preview('create')}
+						>Review publication</Button
 					>{/if}
 			{/if}
 			{#if publication.publicationId && (active || publication.status === 'disabled')}
