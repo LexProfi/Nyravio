@@ -149,10 +149,10 @@ public class ThreadController {
 
     private static String sanitizeFilename(String title) {
         if (title == null || title.isBlank()) return "conversation";
-        return title.strip()
+        String safe = title.strip()
                 .replaceAll("[^a-zA-Z0-9\\s_-]", "")
-                .replaceAll("\\s+", "_")
-                .substring(0, Math.min(title.strip().length(), 80));
+                .strip().replaceAll("\\s+", "_");
+        return safe.isEmpty() ? "conversation" : safe.substring(0, Math.min(safe.length(), 80));
     }
 
     @PatchMapping("/{threadId}")
