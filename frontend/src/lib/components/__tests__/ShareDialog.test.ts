@@ -16,18 +16,25 @@
 // @vitest-environment jsdom
 import { it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
+import { writable, fromStore } from 'svelte/store';
+import { tick } from 'svelte';
 import ShareDialog from '../ShareDialog.svelte';
 import type { ThreadSummary } from '#lib/chat/types.ts';
+const credentials = writable(0);
+const token = fromStore(credentials);
 vi.mock('#lib/api/client.ts', () => ({
 	api: {
-		get: vi.fn(async () => ({
-			status: 'active',
-			publicationId: 'publication',
-			shareId: 'example',
-			serverTime: new Date().toISOString(),
-			expiresAt: new Date(Date.now() + 60000).toISOString(),
-			policy: { defaultHours: 168, revision: 0 }
-		}))
+		get: vi.fn(async () => {
+			void token.current;
+			return {
+				status: 'active',
+				publicationId: 'publication',
+				shareId: 'example',
+				serverTime: new Date().toISOString(),
+				expiresAt: new Date(Date.now() + 60000).toISOString(),
+				policy: { defaultHours: 168, revision: 0 }
+			};
+		})
 	}
 }));
 vi.mock('#lib/chat/store.svelte.ts', () => ({
@@ -46,6 +53,9 @@ it('keeps the reviewed proposal on a same-thread refresh and clears it when swit
 	await fireEvent.click(await screen.findByText('Update snapshot'));
 	await screen.findByText('Confirm update');
 	await view.rerender({ ...props, thread: { ...props.thread, title: 'Refreshed' } });
+	expect(screen.getByText('Confirm update')).toBeTruthy();
+	credentials.set(1);
+	await tick();
 	expect(screen.getByText('Confirm update')).toBeTruthy();
 	await view.rerender({ ...props, thread: { ...props.thread, id: 'other' } });
 	expect(screen.queryByText('Confirm update')).toBeNull();

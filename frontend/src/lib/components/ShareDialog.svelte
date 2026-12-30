@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
@@ -104,7 +105,8 @@
 				if (ticket === generation) failure = true;
 			}
 		};
-		void load();
+		// Refreshing credentials in a second tab must not discard an open comparison.
+		untrack(load);
 		return () => {
 			generation++;
 			controller.abort();
