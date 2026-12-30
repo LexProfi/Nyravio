@@ -25,11 +25,13 @@
 
 	let {
 		open,
+		personal = false,
 		boundCorpusIds,
 		onclose,
 		onbind
 	}: {
 		open: boolean;
+		personal?: boolean;
 		boundCorpusIds: string[];
 		onclose: () => void;
 		onbind: (corpusId: string) => Promise<void>;
@@ -57,7 +59,7 @@
 			bindingCorpusId = null;
 			availableCorpora = [];
 			isLoading = true;
-			listCorpora({ scope: 'TENANT_SHARED', size: 50 })
+			listCorpora({ scope: personal ? 'USER_PRIVATE' : 'TENANT_SHARED', size: 50 })
 				.then((result) => {
 					availableCorpora = result.content;
 				})
@@ -130,11 +132,15 @@
 		transition:fly={{ y: 8, duration: transitionDuration }}
 	>
 		<h2 id="bind-collection-title" class="dialog-title">Link collection</h2>
+		{#if personal}<p>
+				Linking makes this collection searchable in your project chats. Other members need your
+				separate permission.
+			</p>{/if}
 
 		<input
 			type="text"
 			class="search-input"
-			placeholder="Search shared collections..."
+			placeholder={personal ? 'Search personal collections...' : 'Search shared collections...'}
 			bind:value={searchQuery}
 			autocomplete="off"
 		/>
@@ -143,11 +149,13 @@
 			{#if isLoading}
 				<p class="list-status">Loading collections...</p>
 			{:else if availableCorpora.length === 0}
-				<p class="list-status">No shared collections available.</p>
+				<p class="list-status">
+					{personal ? 'No personal collections available.' : 'No shared collections available.'}
+				</p>
 			{:else if filtered.length === 0 && searchQuery.trim()}
 				<p class="list-status">No matches for "{searchQuery.trim()}"</p>
 			{:else if filtered.length === 0}
-				<p class="list-status">All shared collections are already linked.</p>
+				<p class="list-status">All collections are already linked.</p>
 			{:else}
 				{#each filtered as corpus (corpus.id)}
 					<button

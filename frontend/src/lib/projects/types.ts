@@ -19,6 +19,8 @@ export interface ProjectSummary {
 	name: string;
 	description: string | null;
 	archived: boolean;
+	deletionRequested?: boolean;
+	managementOnly?: boolean;
 	settings: string | null;
 	systemPrompt: string | null;
 	memberCount: number;
@@ -51,6 +53,10 @@ export type WorkspaceContext =
 	{ type: 'personal' } | { type: 'project'; projectId: string; projectName: string };
 
 export interface CorpusBinding {
+	name: string;
+	scope: import('#lib/corpus/types.ts').Corpus['scope'];
+	owned: boolean;
+	projectUse: boolean;
 	id: string;
 	projectId: string;
 	corpusId: string;

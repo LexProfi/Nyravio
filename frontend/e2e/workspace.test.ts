@@ -230,7 +230,9 @@ test('first shared collection can be linked, reopened, unlinked and linked again
 		const method = r.request().method();
 		if (method === 'POST') linked = true;
 		if (method === 'DELETE') linked = false;
-		return r.fulfill({ json: linked ? [{ corpusId: 'notes' }] : [] });
+		return r.fulfill({
+			json: linked ? [{ ...corpus, corpusId: 'notes', createdBy: 'e2e-user' }] : []
+		});
 	});
 	await page.goto('/projects/bay');
 	const tab = page.getByRole('tab', { name: 'Collections' });
@@ -384,4 +386,42 @@ test('setup distinguishes a saved connection from verified credentials', async (
 		'Not applicable',
 		'Unknown'
 	]);
+});
+
+test('personal collection use needs a separate decision and can be withdrawn', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	const project = { id: 'island', name: 'Island', ownerId: 'e2e-user', archived: false };
+	await page.route('**/api/projects/island', (r) => r.fulfill({ json: project }));
+	let projectUse = false;
+	const changes: string[] = [];
+	await page.route('**/api/projects/island/corpus-bindings', (r) =>
+		r.fulfill({
+			json: [
+				{
+					name: 'Private plan',
+					scope: 'USER_PRIVATE',
+					owned: true,
+					projectUse,
+					corpusId: 'plan',
+					createdBy: 'e2e-user'
+				}
+			]
+		})
+	);
+	await page.route('**/api/projects/island/corpus-bindings/plan/project-use', (r) => {
+		changes.push(r.request().method());
+		projectUse = r.request().method() === 'POST';
+		return r.fulfill({ status: 204 });
+	});
+	await page.goto('/projects/island');
+	await page.getByRole('tab', { name: 'Collections' }).click();
+	const allow = page.getByRole('button', { name: 'Allow project use' });
+	page.once('dialog', (d) => d.dismiss());
+	await allow.click();
+	expect(changes).toEqual([]);
+	page.once('dialog', (d) => d.accept());
+	await allow.click();
+	await page.getByRole('button', { name: 'Revoke access' }).click();
+	await expect(allow).toBeVisible();
+	expect(changes).toEqual(['POST', 'DELETE']);
 });

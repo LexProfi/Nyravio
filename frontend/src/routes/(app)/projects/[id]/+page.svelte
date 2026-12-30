@@ -56,6 +56,41 @@
 
 	let resolvedId = $state('');
 	const project = $derived(projectStore.projects.find((p) => p.id === data.projectId));
+	let personal = $state(false);
+	let working = $state(false);
+	const admin = $derived(
+		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
+	);
+	async function lifecycle(action: 'restore' | 'deletion-request') {
+		if (!project || working) return;
+		working = true;
+		try {
+			await projectStore.changeLifecycle(project.id, action);
+			toast.success(action === 'restore' ? 'Project restored' : 'Deletion requested');
+		} catch {
+			toast.error('Project could not be updated');
+		} finally {
+			working = false;
+		}
+	}
+	async function consent(id: string, name: string, allow: boolean) {
+		if (!project || working) return;
+		if (
+			allow &&
+			!window.confirm(
+				`Allow all members of “${project.name}” to search “${name}” and send matching excerpts to the model? This includes future documents and members.`
+			)
+		)
+			return;
+		working = true;
+		try {
+			await projectStore.projectUse(project.id, id, allow);
+		} catch {
+			toast.error('Could not change collection access');
+		} finally {
+			working = false;
+		}
+	}
 	const isOwner = $derived(authService.user?.id === project?.ownerId);
 	const members = $derived(projectStore.getMembers(data.projectId));
 
@@ -96,7 +131,7 @@
 
 	$effect(() => {
 		if (project && resolvedId === data.projectId) {
-			if (!project.archived)
+			if (!project.archived && !project.managementOnly)
 				projectStore.setContext({
 					type: 'project',
 					projectId: project.id,
@@ -143,7 +178,7 @@
 	}
 
 	async function handleBind(corpusId: string) {
-		if (!canManageCollections) return;
+		if (project?.archived || (!personal && !canManageCollections)) return;
 		const ok = await projectStore.bindCorpus(data.projectId, corpusId);
 		if (ok) {
 			toast.success('Collection linked');
@@ -154,7 +189,7 @@
 	}
 
 	async function handleUnbind(corpusId: string) {
-		if (!canManageCollections || unbindingCorpusId) return;
+		if (project?.archived || unbindingCorpusId) return;
 		unbindingCorpusId = corpusId;
 		try {
 			const ok = await projectStore.unbindCorpus(data.projectId, corpusId);
@@ -258,10 +293,14 @@
 					{:else if projectThreads.length === 0}
 						<EmptyState
 							heading="No conversations yet"
-							description={project.archived
-								? 'This project is archived.'
-								: 'Start a conversation while this project is selected to see it here.'}
-							actionLabel={project.archived ? undefined : 'New conversation'}
+							description={project.managementOnly
+								? 'Project administration does not grant access to chats.'
+								: project.archived
+									? 'This project is archived.'
+									: 'Start a conversation while this project is selected to see it here.'}
+							actionLabel={project.archived || project.managementOnly
+								? undefined
+								: 'New conversation'}
 							onaction={startNewConversation}
 						/>
 					{:else}
@@ -270,7 +309,7 @@
 								<span class="conversations-count">
 									{projectThreads.length} conversation{projectThreads.length !== 1 ? 's' : ''}
 								</span>
-								{#if !project.archived}
+								{#if !project.archived && !project.managementOnly}
 									<Button variant="primary" size="sm" onclick={startNewConversation}>
 										New conversation
 									</Button>
@@ -321,11 +360,22 @@
 				{#snippet linkCollection()}<Button
 						variant="secondary"
 						size="sm"
-						onclick={() => (showBindDialog = true)}
+						onclick={() => {
+							personal = false;
+							showBindDialog = true;
+						}}
 					>
 						Link collection
 					</Button>{/snippet}
-				{#snippet collectionActions()}{@render createCollection()}{@render linkCollection()}{/snippet}
+				{#snippet collectionActions()}{#if canManageCollections}{@render createCollection()}{@render linkCollection()}{/if}{@render personalLink()}{/snippet}
+				{#snippet personalLink()}{#if !project.archived && !project.managementOnly}<Button
+							variant="secondary"
+							size="sm"
+							onclick={() => {
+								personal = true;
+								showBindDialog = true;
+							}}>Link personal collection</Button
+						>{/if}{/snippet}
 				<div id="tabpanel-collections" role="tabpanel" aria-labelledby="tab-collections">
 					{#if projectStore.isLoadingProjectCorpora}
 						<div class="loading-state">
@@ -337,7 +387,7 @@
 							description={canManageCollections
 								? 'Create a collection or link a shared one to this project.'
 								: 'This project has no collections yet.'}
-							actions={canManageCollections ? collectionActions : undefined}
+							actions={project.archived || project.managementOnly ? undefined : collectionActions}
 						/>
 					{:else}
 						<div class="project-collections">
@@ -416,9 +466,10 @@
 								</button>
 							{/each}
 
-							{#if boundCorpora.length > 0 || canManageCollections}
+							{#if boundCorpora.length > 0 || !project.archived}
 								<div class="bound-section-header">
-									<span class="bound-section-label">Linked collections</span>
+									<span class="bound-section-label">Linked collections</span
+									>{@render personalLink()}
 									{#if canManageCollections}
 										{@render linkCollection()}
 									{/if}
@@ -434,6 +485,7 @@
 											<button
 												type="button"
 												class="bound-row-link"
+												disabled={corpus.scope === 'USER_PRIVATE' && !corpus.owned}
 												onclick={() => navigateToCollection(corpus.id)}
 											>
 												<div class="collection-row-main">
@@ -445,16 +497,22 @@
 													<span class="collection-row-name">{corpus.name}</span>
 													<span class="scope-label">{SCOPE_LABELS[corpus.scope]}</span>
 												</div>
-												<div class="collection-row-meta">
-													<span>
-														{corpus.fileCount}
-														{corpus.fileCount === 1 ? 'file' : 'files'}
-													</span>
-													<span class="meta-sep">&middot;</span>
-													<span>{formatFileSize(corpus.totalSizeBytes)}</span>
-												</div>
+												{#if corpus.scope === 'USER_PRIVATE'}<div class="collection-row-meta">
+														{corpus.projectUse
+															? 'Members can search and send excerpts to the model'
+															: 'Only you'}
+													</div>{/if}
 											</button>
-											{#if canManageCollections}
+											{#if corpus.scope === 'USER_PRIVATE' && corpus.owned && !project.archived}
+												<Button
+													variant="secondary"
+													size="sm"
+													disabled={working}
+													onclick={() => consent(corpus.id, corpus.name, !corpus.projectUse)}
+													>{corpus.projectUse ? 'Revoke access' : 'Allow project use'}</Button
+												>
+											{/if}
+											{#if !project.archived && corpus.createdBy === authService.user?.id}
 												<button
 													type="button"
 													class="unlink-btn"
@@ -478,68 +536,75 @@
 						{members}
 						ownerId={project.ownerId}
 						isLoading={projectStore.isLoadingMembers}
-						onadd={isOwner ? () => (showAddMember = true) : undefined}
-						onremove={isOwner ? handleRemoveMember : undefined}
+						onadd={canManageCollections ? () => (showAddMember = true) : undefined}
+						onremove={canManageCollections ? handleRemoveMember : undefined}
 					/>
 				</div>
 			{:else if activeTab === 'settings'}
 				<div id="tabpanel-settings" role="tabpanel" aria-labelledby="tab-settings">
-					{#if isOwner}
-						<form
-							class="settings-form"
-							onsubmit={(e) => {
-								e.preventDefault();
-								handleSaveSettings();
-							}}
-						>
-							<Input label="Project name" bind:value={editName} maxlength={255} />
-							<div class="textarea-group">
-								<label for="edit-description" class="textarea-label">Description</label>
-								<textarea
-									id="edit-description"
-									class="textarea-field"
-									bind:value={editDescription}
-									maxlength={5000}
-									rows={4}></textarea>
-							</div>
-							<div class="textarea-group">
-								<label for="edit-system-prompt" class="textarea-label"> System instructions </label>
-								<textarea
-									id="edit-system-prompt"
-									class="textarea-field textarea-mono"
-									bind:value={editSystemPrompt}
-									maxlength={SYSTEM_PROMPT_MAX_CHARS}
-									rows={5}
-									placeholder="Custom system instructions for conversations in this project..."
-									aria-describedby="edit-system-prompt-hint"></textarea>
-								<div class="field-meta">
-									<p id="edit-system-prompt-hint" class="field-hint">
-										Applied to all conversations within this project as part of the system prompt
-										cascade.
-									</p>
-									<span
-										class="char-count"
-										class:near-limit={editSystemPrompt.length > SYSTEM_PROMPT_MAX_CHARS * 0.9}
-									>
-										{editSystemPrompt.length.toLocaleString()} / {SYSTEM_PROMPT_MAX_CHARS.toLocaleString()}
-									</span>
+					{#if project.deletionRequested}<p>
+							Deletion requested. An administrator must approve permanent deletion.
+						</p>
+						{#if admin}<Button variant="destructive" size="sm" onclick={() => (showDelete = true)}
+								>Delete permanently</Button
+							>{/if}{/if}
+					{#if isOwner}{#if !project.archived && !project.managementOnly}
+							<form
+								class="settings-form"
+								onsubmit={(e) => {
+									e.preventDefault();
+									handleSaveSettings();
+								}}
+							>
+								<Input label="Project name" bind:value={editName} maxlength={255} />
+								<div class="textarea-group">
+									<label for="edit-description" class="textarea-label">Description</label>
+									<textarea
+										id="edit-description"
+										class="textarea-field"
+										bind:value={editDescription}
+										maxlength={5000}
+										rows={4}></textarea>
 								</div>
-							</div>
-							<div class="form-actions">
-								<Button
-									variant="primary"
-									size="sm"
-									onclick={handleSaveSettings}
-									disabled={isSaving}
-								>
-									{isSaving ? 'Saving...' : 'Save changes'}
-								</Button>
-							</div>
-						</form>
-
+								<div class="textarea-group">
+									<label for="edit-system-prompt" class="textarea-label">
+										System instructions
+									</label>
+									<textarea
+										id="edit-system-prompt"
+										class="textarea-field textarea-mono"
+										bind:value={editSystemPrompt}
+										maxlength={SYSTEM_PROMPT_MAX_CHARS}
+										rows={5}
+										placeholder="Custom system instructions for conversations in this project..."
+										aria-describedby="edit-system-prompt-hint"></textarea>
+									<div class="field-meta">
+										<p id="edit-system-prompt-hint" class="field-hint">
+											Applied to all conversations within this project as part of the system prompt
+											cascade.
+										</p>
+										<span
+											class="char-count"
+											class:near-limit={editSystemPrompt.length > SYSTEM_PROMPT_MAX_CHARS * 0.9}
+										>
+											{editSystemPrompt.length.toLocaleString()} / {SYSTEM_PROMPT_MAX_CHARS.toLocaleString()}
+										</span>
+									</div>
+								</div>
+								<div class="form-actions">
+									<Button
+										variant="primary"
+										size="sm"
+										onclick={handleSaveSettings}
+										disabled={isSaving}
+									>
+										{isSaving ? 'Saving...' : 'Save changes'}
+									</Button>
+								</div>
+							</form>{/if}
 						<div class="danger-zone">
 							<h3 class="danger-title">Danger zone</h3>
-							{#if !project.archived}
+							{#if !project.archived && !project.managementOnly}
 								<div class="danger-action">
 									<div class="danger-info">
 										<span class="danger-label">Archive project</span>
@@ -549,18 +614,23 @@
 									</div>
 									<Button variant="secondary" size="sm" onclick={handleArchive}>Archive</Button>
 								</div>
-							{/if}
-							<div class="danger-action">
-								<div class="danger-info">
-									<span class="danger-label">Delete project</span>
-									<span class="danger-desc">
-										Permanently delete this project and all its data.
-									</span>
-								</div>
-								<Button variant="destructive" size="sm" onclick={() => (showDelete = true)}>
-									Delete
-								</Button>
-							</div>
+							{:else}<Button
+									variant="secondary"
+									size="sm"
+									disabled={working}
+									onclick={() => lifecycle('restore')}>Restore project</Button
+								>{/if}
+							{#if !project.deletionRequested}<div class="danger-action">
+									<span class="danger-desc"
+										>Archive the project and request permanent deletion by an administrator.</span
+									>
+									<Button
+										variant="destructive"
+										size="sm"
+										disabled={working}
+										onclick={() => lifecycle('deletion-request')}>Request deletion</Button
+									>
+								</div>{/if}
 						</div>
 					{:else}
 						<div class="readonly-notice">
@@ -604,7 +674,8 @@
 />
 
 <BindCollectionDialog
-	open={showBindDialog && canManageCollections}
+	open={showBindDialog && !project?.archived && (personal || canManageCollections)}
+	{personal}
 	{boundCorpusIds}
 	onclose={() => (showBindDialog = false)}
 	onbind={handleBind}

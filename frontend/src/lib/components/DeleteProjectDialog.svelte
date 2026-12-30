@@ -96,7 +96,8 @@
 	>
 		<h2 id="delete-project-title" class="dialog-title">Delete project</h2>
 		<p class="dialog-warning">
-			This will permanently delete <strong>{projectName}</strong> and all its data. This action cannot
+			This will permanently delete <strong>{projectName}</strong> and withdraw access to its conversations,
+			publications and project sources. Personal collections remain with their owners. This action cannot
 			be undone.
 		</p>
 		<p class="dialog-instruction">
