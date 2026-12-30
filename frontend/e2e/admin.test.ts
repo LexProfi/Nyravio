@@ -638,6 +638,48 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		await expect.poll(() => [prompts, preferences]).toEqual([1, 2]);
 		await expect(field).toBeHidden();
 	});
+	test('personalization saves only against a deliberately reviewed revision', async ({ page }) => {
+		let revision = 'initial';
+		const writes: string[] = [];
+		await page.route('**/api/admin/config/user-preferences', (r) => {
+			if (r.request().method() === 'GET')
+				return r.fulfill({
+					json: { version: revision, value: { templates: { verbosity: { concise: revision } } } }
+				});
+			const { expectedVersion, value } = r.request().postDataJSON();
+			writes.push(expectedVersion);
+			if (expectedVersion !== revision)
+				return r.fulfill({ status: 409, json: { message: 'Configuration changed' } });
+			return r.fulfill({ json: { version: 'saved', value } });
+		});
+		await goToAdminAndExpand(page, 'System Prompt');
+		await page.getByText('Personalization templates', { exact: true }).click();
+		const input = page.getByLabel('Concise answers');
+		await expect(input).toHaveValue('initial');
+		revision = 'concurrent';
+		await input.fill('My draft');
+		const save = page.getByRole('button', { name: 'Save personalization' });
+		await save.click();
+		await expect(page.getByText(/Personalization settings changed elsewhere/)).toBeVisible();
+		const review = page.getByRole('button', { name: 'Review saved settings', exact: true });
+		const replace = page.getByRole('button', { name: 'Save draft against reviewed version' });
+		await review.click();
+		await expect(page.locator('pre').filter({ hasText: 'concurrent' })).toBeVisible();
+		await save.click();
+		await expect.poll(() => writes).toEqual(['initial', 'initial']);
+		revision = 'newer';
+		page.once('dialog', (d) => d.accept());
+		await replace.click();
+		await expect(review).toBeVisible();
+		await expect(input).toHaveValue('My draft');
+		await review.click();
+		await input.fill('My draft with edits');
+		page.once('dialog', (d) => d.accept());
+		await replace.click();
+		await expect.poll(() => writes).toEqual(['initial', 'initial', 'concurrent', 'newer']);
+		await expect(input).toHaveValue('My draft with edits');
+		await expect(review).toBeHidden();
+	});
 	test('personalization displays a default, saves a custom template and restores inheritance', async ({
 		page
 	}) => {

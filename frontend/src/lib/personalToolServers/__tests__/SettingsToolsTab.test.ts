@@ -514,3 +514,50 @@ describe('SettingsToolsTab', () => {
 		expect(dialog.getAttribute('aria-labelledby')).toBe('pts-dialog-title');
 	});
 });
+
+describe('permission summary', () => {
+	const name = 'personal::Lab::add';
+	const other = 'personal::Lab::edit';
+	const pref = { qualifiedToolName: name, trustLevel: 'ALWAYS' as const, updatedAt: '' };
+	afterEach(() => vi.restoreAllMocks());
+	it.each([
+		{ temp: [name], saved: [], count: 1 },
+		{ temp: [], saved: [pref], count: 1 },
+		{ temp: [name], saved: [pref], count: 1 },
+		{ temp: [name, other], saved: [pref], count: 2 },
+		{ temp: [], saved: [{ ...pref, trustLevel: 'ASK' as const, sessionReset: true }], count: 0 }
+	])('counts each tool with a permission once %#', async ({ temp, saved, count }) => {
+		const api = await import('../approvalApi.ts');
+		vi.spyOn(api, 'listTrustPreferences').mockResolvedValue(saved);
+		vi.spyOn(api, 'trustPolicy').mockResolvedValue({ ceiling: 'ALWAYS', temporaryTools: temp });
+		render((await importComponent()).default);
+		expect(
+			await screen.findByText(count + ' tool' + (count === 1 ? '' : 's') + ' with permissions')
+		).toBeTruthy();
+		if (!count) expect(screen.getByText(/reset to Ask/)).toBeTruthy();
+	});
+	it('refreshes at grant expiry and after individual and bulk revocation', async () => {
+		const api = await import('../approvalApi.ts');
+		vi.spyOn(api, 'listTrustPreferences').mockResolvedValue([]);
+		const policy = vi
+			.spyOn(api, 'trustPolicy')
+			.mockResolvedValueOnce({
+				ceiling: 'SESSION',
+				temporaryTools: [name, other, 'expired'],
+				refreshAfterMs: 100
+			})
+			.mockResolvedValueOnce({ ceiling: 'SESSION', temporaryTools: [name, other] })
+			.mockResolvedValue({ ceiling: 'SESSION', temporaryTools: [other] });
+		const revoke = vi.spyOn(api, 'revokeTrust').mockResolvedValue();
+		const clear = vi.spyOn(api, 'revokeAllTrust').mockResolvedValue();
+		render((await importComponent()).default);
+		await screen.findByText('2 tools with permissions');
+		expect(policy).toHaveBeenCalledTimes(2);
+		await fireEvent.click(screen.getByText('Revoke all permissions for ' + name));
+		await screen.findByText('1 tool with permissions');
+		expect(revoke).toHaveBeenCalledWith(name);
+		await fireEvent.click(screen.getByText('Clear all trust preferences'));
+		expect(clear).toHaveBeenCalledOnce();
+		expect(screen.queryByText('Trust preferences')).toBeNull();
+	});
+});

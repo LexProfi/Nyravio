@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { eventStore } from '#lib/events/store.svelte.ts';
 	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -98,21 +99,45 @@
 	const atLimit = $derived(personalToolServerStore.servers.length >= MAX_SERVERS);
 	let temporary = $state<string[]>([]);
 	let ceiling = $state<TrustLevel>('ASK');
-	const hasTrustPreferences = $derived(trustPreferences.length > 0 || temporary.length > 0);
+	const resetNotice = $derived(trustPreferences.some((pref) => pref.sessionReset));
+	const permissions = $derived.by(() => {
+		const names = new SvelteSet(temporary);
+		for (const pref of trustPreferences) {
+			if (pref.trustLevel === 'ALWAYS') names.add(pref.qualifiedToolName);
+		}
+		return [...names];
+	});
+	let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+	let revision = 0;
 
 	onMount(() => {
 		personalToolServerStore.loadServers();
-		loadTrustPreferences();
+		void loadTrustPreferences();
+		window.addEventListener('focus', loadTrustPreferences);
+		const unsubscribe = eventStore.subscribe('tools.policy_changed', loadTrustPreferences);
+		return () => {
+			unsubscribe();
+			window.removeEventListener('focus', loadTrustPreferences);
+			revision++;
+			clearTimeout(refreshTimer);
+		};
 	});
 
 	async function loadTrustPreferences() {
+		const request = ++revision;
 		try {
-			trustPreferences = await listTrustPreferences();
-			const policy = await trustPolicy();
+			const [prefs, policy] = await Promise.all([listTrustPreferences(), trustPolicy()]);
+			if (request !== revision) return;
+			trustPreferences = prefs;
 			temporary = policy.temporaryTools ?? [];
 			ceiling = policy.ceiling ?? 'ASK';
+			clearTimeout(refreshTimer);
+			if (policy.refreshAfterMs && policy.refreshAfterMs > 0)
+				refreshTimer = setTimeout(loadTrustPreferences, policy.refreshAfterMs);
 		} catch {
-			// non-fatal
+			if (request !== revision) return;
+			ceiling = 'ASK';
+			temporary = [];
 		}
 	}
 
@@ -137,6 +162,8 @@
 		clearingTrust = true;
 		try {
 			await revokeAllTrust();
+			revision++;
+			clearTimeout(refreshTimer);
 			temporary = [];
 			trustPreferences = [];
 			toast.success('All trust preferences cleared');
@@ -563,7 +590,7 @@
 												<span class="meta-item">{tool.description}</span>
 											{/if}
 											<div class="trust-row">
-												<span class="trust-row-label">Trust:</span>
+												<span class="trust-row-label">Saved preference:</span>
 												<select
 													class="trust-select"
 													value={getTrustForTool(serverDisplayName, tool.name)}
@@ -617,24 +644,34 @@
 			</div>
 		{/if}
 
-		{#if hasTrustPreferences}
+		{#if permissions.length || resetNotice}
 			<div class="trust-section">
 				<div class="trust-section-header">
 					<span class="trust-section-title">Trust preferences</span>
 					<span class="trust-section-count"
-						>{trustPreferences.length} tool{trustPreferences.length !== 1 ? 's' : ''}</span
+						>{permissions.length} tool{permissions.length !== 1 ? 's' : ''} with permissions</span
 					>
 				</div>
 				<p class="trust-section-desc">
 					Required approvals still apply. Revoking permission affects future calls.
 				</p>
-				{#if trustPreferences.some((pref) => pref.sessionReset)}
+				{#if resetNotice}
 					<p>
 						Previous per-conversation preferences were reset to Ask. Approve a new conversation when
 						prompted.
 					</p>
 				{/if}
-				{#each temporary as name (name)}
+				{#each permissions as name (name)}
+					{@const always = trustPreferences.some(
+						(pref) => pref.qualifiedToolName === name && pref.trustLevel === 'ALWAYS'
+					)}
+					<p>
+						{name} · {temporary.includes(name)
+							? always
+								? 'Conversation and persistent'
+								: 'Conversation only'
+							: 'Persistent'}
+					</p>
 					<Button
 						variant="secondary"
 						size="sm"

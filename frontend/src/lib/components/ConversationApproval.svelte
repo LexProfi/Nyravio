@@ -83,6 +83,7 @@
 		const prompt = restored;
 		if (!prompt || prompt.submitting) return;
 		prompt.submitting = true;
+		prompt.decisionError = undefined;
 		const result = await confirmDecision(prompt, action, grant);
 		if (prompt !== restored) return;
 		if (result === 'unknown') {

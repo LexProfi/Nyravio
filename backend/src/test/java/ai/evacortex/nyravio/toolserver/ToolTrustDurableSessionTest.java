@@ -45,6 +45,10 @@ class ToolTrustDurableSessionTest {
                 "test-tenant", "alice", conversation, tool, fingerprint))
                 .isEqualTo(TrustLevel.ALWAYS);
 
+        assertThat(replicaB.temporaryTools("test-tenant", "alice"))
+                .extracting(ToolTrustService.TemporaryTool::name).containsOnlyOnce(tool);
+        assertThat(replicaB.temporaryTools("test-tenant", "bob")).isEmpty();
+        assertThat(replicaB.temporaryTools("unrelated-tenant", "alice")).isEmpty();
         assertThat(replicaB.getEffectiveTrust(
                 "test-tenant", "bob", conversation, tool, fingerprint))
                 .isEqualTo(TrustLevel.ASK);
@@ -63,6 +67,7 @@ class ToolTrustDurableSessionTest {
                 .isEqualTo(TrustLevel.ASK);
         when(config.isBlanketApprovalRequired()).thenReturn(false);
         jdbc.update("UPDATE tool_trust_session_grants SET expires_at=CURRENT_TIMESTAMP WHERE conversation_id=?", conversation);
+        assertThat(replicaB.temporaryTools("test-tenant", "alice")).isEmpty();
         assertThat(replicaB.getEffectiveTrust("test-tenant", "alice", conversation, tool, fingerprint))
                 .isEqualTo(TrustLevel.ASK);
         replicaA.grantSessionTrust("test-tenant", "alice", conversation, tool, fingerprint);

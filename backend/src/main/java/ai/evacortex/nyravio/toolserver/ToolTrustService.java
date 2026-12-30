@@ -121,10 +121,15 @@ public class ToolTrustService {
         return granted ? TrustLevel.ALWAYS : TrustLevel.ASK;
     }
 
-    public List<String> temporaryTools(String tenant, String owner) {
-        return jdbc.queryForList("SELECT DISTINCT tool_name FROM tool_trust_session_grants "
+    public record TemporaryTool(String name, Instant expiresAt) {}
+
+    public List<TemporaryTool> temporaryTools(String tenant, String owner) {
+        // A tool stays visible until its last conversation grant expires.
+        return jdbc.query("SELECT tool_name, MAX(expires_at) FROM tool_trust_session_grants "
                 + "WHERE tenant_id=? AND user_id=? AND explicit_session AND expires_at>? "
-                + "ORDER BY tool_name LIMIT 500", String.class, tenant, owner, Timestamp.from(Instant.now()));
+                + "GROUP BY tool_name ORDER BY tool_name LIMIT 500",
+                (rs, row) -> new TemporaryTool(rs.getString(1), rs.getTimestamp(2).toInstant()),
+                tenant, owner, Timestamp.from(Instant.now()));
     }
 
     /**

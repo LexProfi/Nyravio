@@ -60,13 +60,18 @@ public class ToolTrustController {
         return ResponseEntity.ok(prefs);
     }
 
-    public record Policy(TrustLevel ceiling, List<String> temporaryTools) {}
+    public record Policy(TrustLevel ceiling, List<String> temporaryTools, Long refreshAfterMs) {}
 
     @GetMapping("/policy")
     public Policy policy(HttpServletRequest request) {
         var claims = requireClaims(request);
+        var tools = trustService.temporaryTools(claims.tenantId(), claims.subject());
+        Long refresh = tools.stream().map(ToolTrustService.TemporaryTool::expiresAt)
+                .min(java.time.Instant::compareTo)
+                .map(expiry -> Math.max(1L, expiry.toEpochMilli() - System.currentTimeMillis()))
+                .orElse(null);
         return new Policy(trustService.ceiling(),
-                trustService.temporaryTools(claims.tenantId(), claims.subject()));
+                tools.stream().map(ToolTrustService.TemporaryTool::name).toList(), refresh);
     }
 
     @PutMapping("/{qualifiedToolName}")

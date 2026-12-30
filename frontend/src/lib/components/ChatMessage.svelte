@@ -35,6 +35,7 @@
 	import ThinkingBlock from './ThinkingBlock.svelte';
 	import InlineVisual from './InlineVisual.svelte';
 	import CodeBlock from './CodeBlock.svelte';
+	import { actionSummary, externalAction } from '#lib/chat/activity.ts';
 	import ToolCallBlock from './ToolCallBlock.svelte';
 	import MessageActions from './MessageActions.svelte';
 	import MessageAttachmentCard from './MessageAttachmentCard.svelte';
@@ -222,6 +223,7 @@
 		});
 	}
 	const memoryRecalledCount = $derived(isStreaming ? liveMemory : 0);
+	const summary = $derived(actionSummary(toolCalls, proof));
 	const notice = $derived(searchNotice(proof));
 	const webSources = $derived(
 		isUser || isStreaming || readonly || !message || message.edited
@@ -566,7 +568,9 @@
 			{@const visible =
 				tc.status === 'awaiting_approval'
 					? isStreaming && (!approval || approval === pendingApprovals[0])
-					: (tc.status === 'failed' && !(tc.name === 'web_search' && notice)) ||
+					: (tc.status === 'failed' &&
+							!externalAction(tc.name) &&
+							!(tc.name === 'web_search' && notice)) ||
 						tc.name === GENERATE_IMAGE_TOOL ||
 						tc.name === 'remember' ||
 						tc.name === 'forget'}
@@ -583,6 +587,7 @@
 				/>
 			{/if}
 		{/each}
+		{#if summary}<small class="failure" role="status">{summary}</small>{/if}
 		<MemoryStoredIndicator {toolCalls} />
 	{/if}
 	{#if attachments.length > 0}
@@ -705,6 +710,11 @@
 </div>
 
 <style>
+	.failure {
+		display: block;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-sm);
+	}
 	.partial-citation {
 		background: transparent;
 		border: none;

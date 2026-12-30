@@ -20,11 +20,18 @@
 		section,
 		dirty,
 		reload,
+		saveReviewed,
 		version
-	}: { section: string; dirty: boolean; reload: () => Promise<void>; version: string } = $props();
+	}: {
+		section: string;
+		dirty: boolean;
+		reload: () => Promise<void>;
+		version: string;
+		saveReviewed: (revision: string) => Promise<void>;
+	} = $props();
 	let entries = $state<Awaited<ReturnType<typeof adminApi.history>>>(),
 		busy = $state(false);
-	let review = $state<string>();
+	let review = $state<{ text: string; revision: string }>();
 	$effect(() => {
 		if (!dirty) review = undefined;
 	});
@@ -33,11 +40,34 @@
 		busy = true;
 		try {
 			const current = await adminApi.getConfig(section);
-			review = JSON.stringify(current.value, null, 2);
+			review = {
+				text: JSON.stringify(current.value, null, 2),
+				revision: current.version ?? 'absent'
+			};
 		} catch (error) {
 			if (error && typeof error === 'object' && 'status' in error && error.status === 404)
-				review = 'No saved override';
+				review = { text: 'No saved override', revision: 'absent' };
 			else toast.error('Could not load saved settings');
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function applyReviewed() {
+		if (
+			busy ||
+			!review ||
+			!dirty ||
+			!window.confirm(
+				'Save this draft against the reviewed version? This may replace changes made by another administrator.'
+			)
+		)
+			return;
+		const { revision } = review;
+		review = undefined;
+		busy = true;
+		try {
+			await saveReviewed(revision);
 		} finally {
 			busy = false;
 		}
@@ -84,10 +114,13 @@
 			>{review ? 'Hide saved settings' : 'Review saved settings'}</Button
 		>
 		{#if review}
-			<p>
-				Saved snapshot. Your draft is unchanged. Reload before applying edits to a newer version.
-			</p>
-			<pre>{review}</pre>
+			<p>Saved snapshot. Review the differences and edit your draft before saving.</p>
+			<pre>{review.text}</pre>
+			{#if review.revision !== version}
+				<Button size="sm" disabled={busy} onclick={applyReviewed}
+					>Save draft against reviewed version</Button
+				>
+			{/if}
 		{/if}
 	{/if}
 	{#if entries}

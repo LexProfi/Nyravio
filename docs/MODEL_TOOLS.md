@@ -419,8 +419,13 @@ temporary permissions. During upgrade, previous Session preferences reset
 to Ask with a notice in Settings. Legacy grants without independently
 verifiable scope are discarded. Review and grant access again if needed.
 
+Settings counts each tool once, even when it has both conversation and
+persistent permissions. Ask alone grants no access. If policy changes
+while you are deciding, review the available choices again.
+
 Decline closes one decision. Expiry also prevents execution. Both block
 dependent actions. Cancel all ends the sequence, including queued calls.
+It is available even when only the current decision is visible.
 Stop interrupts the generation. Neither rolls back an operation already
 sent. Check Activity before repeating an operation with an unknown outcome.
 

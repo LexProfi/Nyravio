@@ -130,7 +130,7 @@
 		applyValues(DEFAULTS, false);
 	}
 
-	async function handleSave() {
+	async function handleSave(expectedVersion = version) {
 		if (!isDirty || saving) return;
 		saving = true;
 		try {
@@ -152,7 +152,7 @@
 			};
 
 			const entry = await adminApi.writeConfig<SpeechToTextConfig>(CONFIG_KEY, {
-				expectedVersion: version,
+				expectedVersion,
 				value
 			});
 			version = entry.version ?? 'absent';
@@ -176,7 +176,13 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<ConfigHistory
+			section={CONFIG_KEY}
+			dirty={isDirty || saving}
+			reload={loadConfig}
+			saveReviewed={handleSave}
+			{version}
+		/>
 		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">General</h4>
@@ -310,7 +316,7 @@
 				<Button
 					variant="primary"
 					size="sm"
-					onclick={handleSave}
+					onclick={() => handleSave()}
 					disabled={!isDirty || saving}
 					loading={saving}
 				>

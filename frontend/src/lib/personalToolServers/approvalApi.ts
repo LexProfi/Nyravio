@@ -45,7 +45,9 @@ export function approvalStatus(id: string) {
 }
 
 export function trustPolicy() {
-	return api.get<{ ceiling: TrustLevel; temporaryTools: string[] }>('/api/user/tool-trust/policy');
+	return api.get<{ ceiling: TrustLevel; temporaryTools: string[]; refreshAfterMs?: number | null }>(
+		'/api/user/tool-trust/policy'
+	);
 }
 
 export async function listTrustPreferences(): Promise<ToolTrustPreference[]> {

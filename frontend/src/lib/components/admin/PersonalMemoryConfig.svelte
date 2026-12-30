@@ -138,7 +138,7 @@
 		applyValues({}, false);
 	}
 
-	async function handleSave() {
+	async function handleSave(expectedVersion = version) {
 		if (!isDirty || saving) return;
 		if (form?.querySelector(':invalid')) {
 			toast.error('Check the numeric limits.');
@@ -164,7 +164,7 @@
 				Object.entries(value).filter(([key, item]) => String(item) !== String(baseline[key]))
 			);
 			const entry = await adminApi.writeConfig<PersonalMemoryConfig>(CONFIG_KEY, {
-				expectedVersion: version,
+				expectedVersion,
 				value: changes
 			});
 			version = entry.version ?? 'absent';
@@ -207,7 +207,13 @@
 			}}>Review recovery defaults</Button
 		>
 	{:else}
-		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<ConfigHistory
+			section={CONFIG_KEY}
+			dirty={isDirty || saving}
+			reload={loadConfig}
+			saveReviewed={handleSave}
+			{version}
+		/>
 		<div inert={saving} class="config-form" bind:this={form}>
 			<div class="form-section">
 				<h4 class="form-section-title">Module</h4>
@@ -345,7 +351,7 @@
 				<Button
 					variant="primary"
 					size="sm"
-					onclick={handleSave}
+					onclick={() => handleSave()}
 					disabled={!isDirty || saving}
 					loading={saving}
 				>

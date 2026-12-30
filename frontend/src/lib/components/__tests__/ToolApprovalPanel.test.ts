@@ -252,3 +252,52 @@ describe('ToolApprovalPanel', () => {
 		expect(oncancelall).toHaveBeenCalledOnce();
 	});
 });
+
+it('offers cancellation without expanding the only visible decision', async () => {
+	const { oncancelall, onreject } = renderPanel();
+	await click('Cancel all');
+	expect(oncancelall).toHaveBeenCalledOnce();
+	expect(onreject).not.toHaveBeenCalled();
+});
+it('drops a selected grant on policy changes and ignores stale status responses', async () => {
+	const api = await import('#lib/personalToolServers/approvalApi.ts');
+	const { eventStore } = await import('#lib/events/store.svelte.ts');
+	const now = Date.now();
+	const state = {
+		serverTime: now,
+		expiresAt: now + 24000,
+		state: 'PENDING',
+		ceiling: 'ALWAYS' as const
+	};
+	const status = vi.spyOn(api, 'approvalStatus').mockResolvedValue(state);
+	let invalidate: () => void = () => {};
+	const subscribe = vi.spyOn(eventStore, 'subscribe').mockImplementation((name, callback) => {
+		if (name === 'tools.policy_changed')
+			invalidate = () => callback({ id: '1', type: name, timestamp: '', payload: {} });
+		return () => {};
+	});
+	try {
+		const { onapprove } = renderPanel(makeApproval({ expiresAt: state.expiresAt }));
+		await click('Permission duration');
+		await fireEvent.click(screen.getByLabelText('Always allow'));
+		let release!: (value: typeof state) => void;
+		status
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						release = resolve;
+					})
+			)
+			.mockResolvedValue({ ...state, ceiling: 'ASK' });
+		await fireEvent.focus(window);
+		invalidate();
+		release(state);
+		await screen.findByRole('button', { name: 'Allow once' });
+		expect(screen.queryByLabelText('Always allow')).toBeNull();
+		expect(screen.queryByLabelText('Permission duration')).toBeNull();
+		expect(onapprove).not.toHaveBeenCalled();
+	} finally {
+		status.mockRestore();
+		subscribe.mockRestore();
+	}
+});

@@ -15,7 +15,8 @@
 <script lang="ts">
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 	import { approvalStatus } from '#lib/personalToolServers/approvalApi.ts';
-	import { tick } from 'svelte';
+	import { eventStore } from '#lib/events/store.svelte.ts';
+	import { tick, untrack } from 'svelte';
 	import { displayParameter, presentApproval } from '#lib/chat/approval.ts';
 	import Button from './Button.svelte';
 
@@ -64,31 +65,63 @@
 			? undefined
 			: Math.max(0, Math.ceil((approval.expiresAt - now - offset) / 1000))
 	);
+	let refresh = $state<() => void>();
 	$effect(() => {
 		const { approvalId, expiresAt } = approval;
 		terminal = '';
 		limit = undefined;
 		offset = 0;
+		now = Date.now();
 		if (!expiresAt) return;
-		let disposed = false;
+		let revision = 0;
 		async function sync() {
+			const request = ++revision;
 			const start = Date.now();
 			const result = await approvalStatus(approvalId).catch(() => null);
-			if (!result || disposed) return;
+			if (request !== revision) return;
+			if (!result) {
+				limit = 'ASK';
+				choosing = false;
+				choice = 'ASK';
+				return;
+			}
 			now = Date.now();
 			offset = result.serverTime - Math.round((start + now) / 2);
 			terminal = result.state === 'PENDING' ? '' : result.state;
-			limit = result.ceiling;
-			if (choice !== 'ASK' && !options.some((o) => o.value === choice)) choice = 'ASK';
+			limit = result.ceiling ?? 'ASK';
+			if (terminal || limit === 'ASK') choosing = false;
+			if (!options.some((o) => o.value === choice)) choice = 'ASK';
 		}
+		function invalidate() {
+			limit = 'ASK';
+			choosing = false;
+			choice = 'ASK';
+			void sync();
+		}
+		refresh = invalidate;
+		const unsubscribe = untrack(() => eventStore.subscribe('tools.policy_changed', invalidate));
+		const gap = untrack(() => eventStore.subscribe('system.gap', invalidate));
 		void sync();
 		window.addEventListener('focus', sync);
 		const timer = setInterval(() => (now = Date.now()), 1000);
 		return () => {
-			disposed = true;
+			revision++;
+			refresh = undefined;
+			unsubscribe();
+			gap();
 			clearInterval(timer);
 			window.removeEventListener('focus', sync);
 		};
+	});
+	$effect(() => {
+		if (approval.decisionError) refresh?.();
+	});
+	// Mount already checks status. Only a subsequent connection needs another check.
+	let awaitingConnection = false;
+	$effect(() => {
+		const connected = eventStore.connectionState === 'connected';
+		if (connected && awaitingConnection) untrack(() => refresh?.());
+		awaitingConnection = !connected;
 	});
 	let choice = $state<TrustLevel>('ASK');
 	let choosing = $state(false);
@@ -165,14 +198,16 @@
 		>
 		{#if seconds !== undefined}
 			<span role="timer" aria-live="off"
-				>{terminal && terminal !== 'EXPIRED'
-					? 'Decision recorded'
-					: seconds
-						? 'Time to decide ' +
-							Math.floor(seconds / 60) +
-							':' +
-							String(seconds % 60).padStart(2, '0')
-						: 'Approval expired'}</span
+				>{terminal === 'EXPIRED'
+					? 'Approval expired'
+					: terminal
+						? 'Decision recorded'
+						: seconds
+							? 'Time to decide ' +
+								Math.floor(seconds / 60) +
+								':' +
+								String(seconds % 60).padStart(2, '0')
+							: 'Approval expired'}</span
 			>
 		{/if}
 	</div>
@@ -251,11 +286,10 @@
 		<Button size="sm" variant="secondary" disabled={busy} onclick={() => decide('decline')}
 			>Decline</Button
 		>
-		{#if expanded || queueSize > 1}
-			<button type="button" disabled={busy} onclick={() => decide('cancel')}
-				>Cancel all{queueSize > 1 ? ' (' + queueSize + ')' : ''}</button
-			>
-		{/if}
+
+		<button type="button" disabled={busy} onclick={() => decide('cancel')}
+			>Cancel all{queueSize > 1 ? ' (' + queueSize + ')' : ''}</button
+		>
 		<button
 			type="button"
 			class="more"

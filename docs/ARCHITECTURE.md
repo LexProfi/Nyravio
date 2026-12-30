@@ -705,3 +705,9 @@ independent revisions. Missing and malformed expectations return HTTP 400.
 A stale expectation returns 409. Review the saved settings, preserve local
 edits, and explicitly reconcile before resubmitting. Never automatically
 retry with the latest version. The change and audit event share a transaction.
+
+For conflicting drafts, including personalization templates, choose
+**Review saved settings** to compare the saved snapshot with your edits.
+Edit the draft and confirm **Save draft against reviewed version**.
+A change after the review causes a new conflict. The ordinary Save button
+continues to use the original revision.
