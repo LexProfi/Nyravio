@@ -19,12 +19,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.corpus.VectorSearchResult;
 import ai.evacortex.nyravio.websearch.WebSearchResult;
+import ai.evacortex.nyravio.chat.ChatTurnRequestRepository.RecordedAction;
+import ai.evacortex.nyravio.llm.ResponseProvenance.*;
+import java.util.Map;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
 class ResponseProvenanceTest {
+    @Test
+    void distinguishesObservedOffsetsFromRecoveredOutcomes() {
+        record Row(String getCallId, String getOperation, String getState, String getChange) implements RecordedAction {}
+        var ledger=List.<RecordedAction>of(new Row("missing","Lab::add_note","SUCCEEDED",null),new Row("uncertain","Lab::add_note","UNKNOWN",null));
+         var e=new PartialEvidence();
+         var refs=new References(null,List.of(),List.of(),List.of());
+         var a=new Activity("external","completed",1,1L,0);
+         e.checkpoint(new Snapshot(new Summary(List.of(),List.of(),List.of(a),false),refs,Map.of("early",0)),1);
+         var data=e.checkpoint(new Snapshot(new Summary(List.of(),List.of(),List.of(a,a),false),refs,Map.of("early",0,"late",1)),5);
+        var result = new ObjectMapper().readTree(PartialEvidence.forPrefix(data, 5, ledger)).get("provenance").get("activity");
+        assertThat(result.get(0).get("position").asString()).isEqualTo("WITHIN");
+        assertThat(result.get(1).get("position").asString()).isEqualTo("AFTER");
+        assertThat(result.get(2).get("position").asString()).isEqualTo("UNKNOWN");
+        assertThat(result.get(2).get("outcome").asString()).isEqualTo("completed");
+        assertThat(result.get(3).get("outcome").asString()).isEqualTo("unknown");
+        assertThat(PartialEvidence.forPrefix(null, 5, ledger)).contains("\"position\":\"UNKNOWN\"");
+    }
+
     @Test
     void inheritedDependenciesRestrictFurtherReuseWithoutInventingDirectCitations() {
         var doc = new ResponseProvenance.Document("chunk", "edition", 4, List.of(1), true);

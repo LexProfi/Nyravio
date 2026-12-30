@@ -355,7 +355,7 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         var saved = messages.findById(turns.findById(id).orElseThrow().keptMessageId()).orElseThrow();
         assertThat(saved.getContent()).isEqualTo(text);
         assertThat(saved.getMetadata()).doesNotContain("second", "extension", "derived", "neighbor", "late.example", "\"number\":2")
-                .contains("\"cited\":true", "\"rounds\":[1]", "remember", "\"afterPrefix\":true");
+                .contains("\"cited\":true", "\"rounds\":[1]", "remember", "\"position\":\"AFTER\"");
     }
 
     @org.junit.jupiter.params.ParameterizedTest

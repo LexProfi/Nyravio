@@ -98,6 +98,7 @@ export interface ResponseProvenance {
 	activity: {
 		operation: string;
 		outcome: string;
+		position?: 'WITHIN' | 'AFTER' | 'UNKNOWN' | null;
 		afterPrefix?: boolean;
 		round: number | null;
 		durationMs: number | null;

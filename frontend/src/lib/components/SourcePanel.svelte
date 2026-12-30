@@ -30,12 +30,14 @@
 	import SourceCard from './SourceCard.svelte';
 
 	let {
+		partial = false,
 		sources,
 		html,
 		proof,
 		messageId,
 		threadId
 	}: {
+		partial?: boolean;
 		sources: WebSource[];
 		html: string;
 		proof?: ResponseProvenance;
@@ -338,6 +340,8 @@
 					<ul>
 						{#each actions as a, i (i)}
 							{@const action = describeAction(a)}
+							{@const position =
+								a.position ?? (a.afterPrefix ? 'AFTER' : partial ? 'UNKNOWN' : null)}
 							<li>
 								<svg
 									width="14"
@@ -357,9 +361,15 @@
 									/></svg
 								>
 								<span
-									>{action.label}{#if a.outcome !== 'completed'}
-										· {action.outcome}{/if}{#if a.afterPrefix}
-										<small>After saved text</small>{/if}</span
+									>{action.label}{#if a.outcome !== 'completed' || position}
+										· {action.outcome}{/if}{#if position}
+										<small
+											>{position === 'AFTER'
+												? 'After saved text'
+												: position === 'WITHIN'
+													? 'Within saved text'
+													: 'Timing unknown'}</small
+										>{/if}</span
 								>
 								{#if action.duration}<time>{action.duration}</time>{/if}
 							</li>

@@ -776,9 +776,17 @@ test('a saved prefix restores later outcomes without running another turn', asyn
 				limited: false,
 				activity: [
 					{
+						operation: 'external',
+						outcome: 'completed',
+						position: 'UNKNOWN',
+						found: 0
+					},
+					{ operation: 'external', outcome: 'completed', afterPrefix: false, found: 0 },
+					{ operation: 'external', outcome: 'completed', position: 'WITHIN', found: 0 },
+					{
 						operation: 'remember',
 						outcome: 'completed',
-						afterPrefix: true,
+						position: 'AFTER',
 						round: 1,
 						found: 0,
 						durationMs: null
@@ -800,7 +808,9 @@ test('a saved prefix restores later outcomes without running another turn', asyn
 	for (let i = 0; i < 2; i++) {
 		await expect(page.getByText('Partial response · Saved')).toBeVisible();
 		await expect(page.getByText('Budget 🌍 <script>bad()</script>')).toBeVisible();
-		await page.getByRole('button', { name: /2 actions/i }).click();
+		await page.getByRole('button', { name: /5 actions/i }).click();
+		await expect(page.getByText('Timing unknown')).toHaveCount(2);
+		await expect(page.getByText('Within saved text')).toBeVisible();
 		await expect(page.getByText('After saved text')).toHaveCount(2);
 		await expect(page.getByText(/Saved to memory/)).toBeVisible();
 		await expect(page.getByText(/Update memory.*Outcome unknown/)).toBeVisible();
