@@ -13,7 +13,10 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount } from 'svelte';
+	import { fade } from 'svelte/transition';
+	import { prefersReducedMotion } from 'svelte/motion';
+	import { detectEntryPoint } from '#lib/artifact/file-tree-utils.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	const artifactStore = $derived(chatStore.artifacts);
 	import type { ArtifactSummary, StreamingArtifact } from '#lib/artifact/store.svelte.ts';
@@ -35,6 +38,7 @@
 	import {
 		downloadSource,
 		artifactPresentation,
+		progressiveSource,
 		getArtifactTypeLabel,
 		artifactPreview,
 		MAX_DISPLAY_SIZE
@@ -70,69 +74,36 @@
 	// Content: streaming content or cached persisted content
 	const activeContent = $derived(artifactStore.getActiveArtifactContent());
 
-	// Derived content with lazy-load trigger for persisted artifacts
-	let loadedContent = $state<string | null>(null);
-	let loadError = $state(false);
-
+	// Read only from the active store entry. A copied delta must never be treated
+	// as the persisted body while a new revision is being fetched.
+	let failedId = $state<string | null>(null);
 	$effect(() => {
 		const entry = activeEntry;
-		if (artifactStore.selectedVersion !== null) return;
-		if (!entry) {
-			loadedContent = null;
-			loadError = false;
+		failedId = null;
+		if (!entry || isStreaming || artifactStore.selectedVersion !== null || activeContent !== null)
 			return;
-		}
-		// Streaming artifacts provide content directly
-		if ('isComplete' in entry) {
-			loadedContent = entry.content;
-			loadError = false;
-			return;
-		}
-		// Persisted artifact — check cache (untracked to avoid re-triggering on other cache writes)
-		const cached = untrack(() => artifactStore.getActiveArtifactContent());
-		if (cached !== null) {
-			loadedContent = cached;
-			loadError = false;
-			return;
-		}
-		// Fetch content — guard against stale resolution
-		loadedContent = null;
-		loadError = false;
 		let cancelled = false;
-		const fetchId = entry.artifactId;
-		untrack(() => {
-			artifactStore.loadArtifactContent(fetchId).then((result) => {
-				if (cancelled) return;
-				if (result !== null) {
-					loadedContent = result;
-				} else {
-					loadError = true;
-				}
-			});
+		void artifactStore.loadArtifactContent(entry.artifactId).then((result) => {
+			if (!cancelled && result === null) failedId = entry.artifactId;
 		});
 		return () => {
 			cancelled = true;
 		};
 	});
 
-	// Sync loadedContent with streaming content changes
-	$effect(() => {
-		if (activeContent !== null && isStreaming) {
-			loadedContent = activeContent;
-		}
-	});
-
-	const displayContent = $derived(loadedContent ?? '');
-
 	// Multi-file detection
-	const activeFiles = $derived(artifactStore.getActiveArtifactFiles());
+	const activeFiles = $derived(
+		artifactStore.selectedVersion === null && !isStreaming
+			? artifactStore.getActiveArtifactFiles()
+			: null
+	);
 	const isMultiFile = $derived((activeFiles?.length ?? 0) > 0);
 
 	// Tab bar data
 	const tabItems = $derived(
 		allArtifacts.map((a) => ({
 			artifactId: a.artifactId,
-			type: a.type,
+			type: a.type ?? 'unknown',
 			title: a.title
 		}))
 	);
@@ -177,7 +148,7 @@
 		return artifactStore.getVersionContent(artId, ver);
 	});
 
-	// Override displayContent when viewing a historical version — purely derived from store cache
+	// Override active content when viewing a historical version — purely derived from store cache
 	const versionContent = $derived.by(() => {
 		const ver = selectedVersion;
 		const artId = activeArtifactIdForVersions;
@@ -192,7 +163,7 @@
 	});
 
 	const rawEffectiveContent = $derived(
-		selectedVersion !== null ? (versionContent ?? '') : displayContent
+		selectedVersion !== null ? (versionContent ?? '') : (activeContent ?? '')
 	);
 	const isViewingHistory = $derived(selectedVersion !== null);
 
@@ -228,6 +199,65 @@
 		activeType === 'interactive_component' || activeType === 'document'
 	);
 	const isSpreadsheet = $derived(activeType === 'spreadsheet');
+
+	const generating = $derived(isStreaming && !isViewingHistory);
+	const maskStream = $derived(
+		generating &&
+			!isInterrupted &&
+			!progressiveSource(metadata?.type ?? null, activeLanguage, rawEffectiveContent)
+	);
+	const loadError = $derived(
+		isViewingHistory ? artifactStore.versionLoadFailed : failedId === activeEntry?.artifactId
+	);
+	const loading = $derived(
+		!loadError &&
+			(isViewingHistory ? versionContent === null : !isStreaming && activeContent === null)
+	);
+	const projectEntry = $derived.by(() => {
+		if (
+			!activeFiles ||
+			(metadata?.type !== 'document' && metadata?.type !== 'interactive_component')
+		)
+			return null;
+		const path = detectEntryPoint(activeFiles);
+		return activeFiles.find((file) => file.path.replace(/^\/+/, '') === path) ?? null;
+	});
+	const webProject = $derived(
+		!!projectEntry &&
+			artifactPresentation(metadata?.type ?? null, activeLanguage, projectEntry.content) ===
+				metadata?.type
+	);
+	const viewKey = $derived(
+		JSON.stringify([activeEntry?.artifactId, selectedVersion ?? currentVersion, generating])
+	);
+	const webPreview = $derived(
+		!generating &&
+			!loading &&
+			!loadError &&
+			(webProject || (!isMultiFile && isInteractiveComponent && !!rawEffectiveContent.trim()))
+	);
+	let settled = $state(false);
+	let sourceRequested = $state(false);
+	$effect.pre(() => {
+		void viewKey;
+		settled = false;
+		sourceRequested = false;
+	});
+	const onsettled = $derived(
+		webPreview && !settled
+			? () => {
+					settled = true;
+				}
+			: undefined
+	);
+	const unavailable = $derived(
+		!generating &&
+			(projectEntry
+				? !webProject
+				: !isMultiFile &&
+					activeType === 'plain_document' &&
+					(metadata?.type === 'interactive_component' || /<\/?[a-z!]/i.test(rawEffectiveContent)))
+	);
 
 	const isTruncated = $derived(
 		(isCode || isMarkdown) && rawEffectiveContent.length > MAX_DISPLAY_SIZE
@@ -333,7 +363,7 @@
 	function handleStartEdit() {
 		if (!activeEntry || isStreaming || isViewingHistory || isEditingActive) return;
 		saveFailed = false;
-		const content = displayContent;
+		const content = activeContent ?? '';
 
 		artifactStore.startEditing(activeEntry.artifactId, content, currentVersion);
 	}
@@ -352,11 +382,6 @@
 		const success = await store.saveEditedContent(editingArtifactId, currentVersion);
 		if (artifactStore !== store) return;
 		saveFailed = !success;
-
-		if (success) {
-			// Refresh displayed content from cache
-			loadedContent = artifactStore.getActiveArtifactContent();
-		}
 	}
 
 	function handleCancelEdit() {
@@ -648,6 +673,14 @@
 				{/if}
 			</div>
 			<div class="header-actions">
+				{#if maskStream && rawEffectiveContent}
+					<button
+						type="button"
+						class="action-btn"
+						onclick={() => (sourceRequested = !sourceRequested)}
+						>{sourceRequested ? 'Preview' : 'Source'}</button
+					>
+				{/if}
 				{#if isEditingActive}
 					<button
 						type="button"
@@ -887,6 +920,39 @@
 			</div>{/if}
 		<div class="canvas-body" class:with-version-panel={versionPanelOpen}>
 			<div class="canvas-content" bind:this={canvasContent} inert={saving}>
+				{#if artifactStore.interrupted}
+					{@const draft = artifactStore.interrupted}
+					<div class="stopped" role="status">
+						Preview interrupted. No new version was confirmed.
+						{#if draft.content}
+							<details>
+								<summary>View interrupted source</summary>
+								<button type="button" onclick={() => navigator.clipboard.writeText(draft.content)}
+									>Copy source</button
+								>
+								<button
+									type="button"
+									onclick={() => downloadSource(draft.content, draft.title, 'plain_document', null)}
+									>Download source</button
+								>
+								<pre class="fallback-content">{draft.content}</pre>
+							</details>
+						{/if}
+					</div>
+				{/if}
+				{#if activeEntry && !isDiffActive && !loadError && (loading || (maskStream && !sourceRequested) || onsettled)}
+					<div class="canvas-mask" out:fade={{ duration: prefersReducedMotion.current ? 0 : 160 }}>
+						<GenerationMask
+							label={isImage
+								? 'Generating image'
+								: isDiagram
+									? 'Drawing diagram'
+									: loading || webPreview
+										? 'Building preview'
+										: 'Generating artifact'}
+						/>
+					</div>
+				{/if}
 				{#if isDiffActive && diffBaseVer !== null && diffCompareVer !== null}
 					<DiffViewer
 						oldContent={diffOldContent}
@@ -898,33 +964,36 @@
 						onclose={handleDiffClose}
 					/>
 				{:else if activeEntry}
-					{#if (loadError && !isViewingHistory) || artifactStore.versionLoadFailed}
-						<div class="empty-canvas">
-							<span>Failed to load artifact content.</span>
-						</div>
-					{:else if isViewingHistory && versionContent === null}
-						<GenerationMask loading label="Loading version" />
-					{:else if loadedContent === null && !isStreaming && !isViewingHistory}
-						<GenerationMask loading label="Loading artifact" />
+					{#if loadError}
+						<div class="empty-canvas"><span>Failed to load artifact content.</span></div>
+					{:else if loading || maskStream}
+						{#if maskStream && sourceRequested}<pre
+								class="fallback-content">{rawEffectiveContent}</pre>{/if}
 					{:else if isInterrupted && !isViewingHistory}
-						{#if effectiveContent}<pre class="fallback-content">{effectiveContent}</pre>{/if}
-					{:else if isStreaming && !isViewingHistory && ((!isCode && !isMarkdown) || !effectiveContent)}
-						<GenerationMask
-							label={isImage
-								? 'Generating image'
-								: isDiagram
-									? 'Drawing diagram'
-									: isInteractiveComponent
-										? 'Building preview'
-										: 'Generating artifact'}
-						/>
+						<details>
+							<summary>View interrupted source</summary>
+							<pre class="fallback-content">{effectiveContent}</pre>
+						</details>
+					{:else if unavailable && !sourceRequested && !isEditingActive}
+						<div class="empty-canvas">
+							<span role="status">Preview unavailable for this format.</span>
+							<button type="button" class="action-btn" onclick={() => (sourceRequested = true)}
+								>View source</button
+							>
+						</div>
 					{:else if !isStreaming && !isEditingActive && !isMultiFile && !effectiveContent.trim()}
 						<div class="empty-canvas"><span>This version has no content.</span></div>
-					{:else if isMultiFile && activeFiles}
-						<MultiFileRenderer
-							files={activeFiles}
-							isStreaming={isViewingHistory ? false : isStreaming}
-						/>
+					{:else if !generating && isMultiFile && activeFiles}
+						{#key viewKey}
+							<MultiFileRenderer
+								files={activeFiles}
+								preview={webProject}
+								allowPreview={!unavailable}
+								webPage={metadata?.type === 'document'}
+								{onsettled}
+								isStreaming={generating}
+							/>
+						{/key}
 					{:else if isCode}
 						<CodeArtifactRenderer
 							code={effectiveContent}
@@ -989,14 +1058,17 @@
 							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isInteractiveComponent}
-						<InteractiveComponentRenderer
-							webPage={activeType === 'document'}
-							content={effectiveContent}
-							isStreaming={isViewingHistory ? false : isStreaming}
-							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
-							onstartedit={isViewingHistory ? undefined : handleStartEdit}
-							oncontentchange={handleEditContentChange}
-						/>
+						{#key viewKey}
+							<InteractiveComponentRenderer
+								{onsettled}
+								webPage={activeType === 'document'}
+								content={effectiveContent}
+								isStreaming={isViewingHistory ? false : isStreaming}
+								isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
+								onstartedit={isViewingHistory ? undefined : handleStartEdit}
+								oncontentchange={handleEditContentChange}
+							/>
+						{/key}
 					{:else if isSpreadsheet}
 						{#key activeEntry.artifactId + String(selectedVersion)}
 							<SpreadsheetRenderer
@@ -1021,7 +1093,7 @@
 						</div>
 					{/if}
 
-					{#if isTruncated && !showFullContent && !isEditingActive}
+					{#if isTruncated && !maskStream && !showFullContent && !isEditingActive}
 						<div class="truncation-notice">
 							<span>Preview shortened. Edit, copy and download use the full source.</span>
 							<button
@@ -1051,14 +1123,10 @@
 								<line x1="12" y1="8" x2="12" y2="12" />
 								<line x1="12" y1="16" x2="12.01" y2="16" />
 							</svg>
-							<span
-								>Generation interrupted{effectiveContent
-									? ' — partial content displayed'
-									: ''}</span
-							>
+							<span>Generation interrupted</span>
 						</div>
 					{/if}
-				{:else}
+				{:else if !artifactStore.interrupted}
 					<div class="empty-canvas">
 						<div class="empty-inner">
 							<svg
@@ -1105,6 +1173,18 @@
 </div>
 
 <style>
+	.canvas-mask {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
+		background: var(--color-surface);
+	}
+	.stopped {
+		padding: var(--space-3);
+		overflow: auto;
+		max-height: 50%;
+	}
+
 	.canvas-panel {
 		container: canvas / inline-size;
 		display: flex;

@@ -69,6 +69,8 @@ export function createArtifactStore() {
 	let loadRevision = 0;
 	let generation = 0;
 	let dismissed = false;
+	// A stopped visual draft is never a persisted version or a preview candidate.
+	let interrupted = $state.raw<StreamingArtifact | null>(null);
 	const artifacts: SvelteMap<string, ArtifactSummary[]> = new SvelteMap();
 	const streamingArtifacts: SvelteMap<string, StreamingArtifact> = new SvelteMap();
 	const artifactContents: SvelteMap<string, string> = new SvelteMap();
@@ -123,39 +125,24 @@ export function createArtifactStore() {
 
 	function handleArtifactEvent(threadId: string, event: ArtifactStreamEvent): void {
 		const existing = streamingArtifacts.get(event.id);
-		if (existing) {
-			if (event.contentDelta) {
-				streamingArtifacts.set(event.id, {
-					...existing,
-					content: existing.content + event.contentDelta,
-					title: event.title ?? existing.title,
-					isComplete: event.version !== undefined
-				});
-			} else if (event.version !== undefined) {
-				// Completion signal
-				streamingArtifacts.set(event.id, { ...existing, isComplete: true });
-			}
-		} else {
-			// New streaming artifact
-			const newArt: StreamingArtifact = {
-				artifactId: event.id,
-				type: (event.type || 'code') as ArtifactType,
-				title: event.title ?? null,
-				language: event.language ?? null,
-				content: event.contentDelta ?? '',
-				isComplete: event.version !== undefined,
-				threadId
-			};
-			streamingArtifacts.set(event.id, newArt);
-			if (dismissed || editingArtifactId) return;
-			if (canvasMode === 'hidden') {
-				canvasMode = 'docked';
-			}
-			// Set as active, clearing any stale version-history state
-			selectedVersion = null;
-			versionPanelOpen = false;
-			activeArtifactId = event.id;
-		}
+		if (existing?.isComplete) return;
+		const type = event.type?.trim() as ArtifactType | undefined;
+		streamingArtifacts.set(event.id, {
+			artifactId: event.id,
+			threadId,
+			type: type || existing?.type || null,
+			language: event.language ?? existing?.language ?? null,
+			title: event.title ?? existing?.title ?? null,
+			content: (existing?.content ?? '') + (event.contentDelta ?? ''),
+			isComplete: event.version != null
+		});
+		if (existing || dismissed || editingArtifactId) return;
+		interrupted = null;
+		if (canvasMode === 'hidden') canvasMode = 'docked';
+		selectedVersion = null;
+		versionPanelOpen = false;
+		stopDiff();
+		activeArtifactId = event.id;
 	}
 
 	function finalizeStreamingArtifacts(
@@ -164,12 +151,30 @@ export function createArtifactStore() {
 	): Promise<void> | undefined {
 		// Only the server knows the next visible version across sibling branches.
 		if (streamingArtifacts.size || (branchChanged && artifacts.get(threadId)?.length)) {
-			return loadArtifacts(threadId).finally(() => discardStreamingArtifacts(threadId));
+			const before = artifacts.get(threadId)?.find((item) => item.artifactId === activeArtifactId);
+			return loadArtifacts(threadId).finally(() => {
+				const saved = artifacts.get(threadId)?.find((item) => item.artifactId === activeArtifactId);
+				discardStreamingArtifacts(
+					threadId,
+					!saved || (before?.artifactId === saved.artifactId && saved.version === before.version)
+				);
+			});
 		}
 		dismissed = false;
 	}
 
-	function discardStreamingArtifacts(threadId: string): void {
+	function discardStreamingArtifacts(threadId: string, stopped = false): void {
+		const current = activeArtifactId && streamingArtifacts.get(activeArtifactId);
+		if (
+			current &&
+			current.threadId === threadId &&
+			!dismissed &&
+			!editingArtifactId &&
+			(stopped || !current.isComplete) &&
+			(!current.type || !['code', 'formatted_document', 'rich_document'].includes(current.type))
+		) {
+			interrupted = current;
+		}
 		dismissed = false;
 		const toDelete: string[] = [];
 		for (const [id, art] of streamingArtifacts) {
@@ -184,12 +189,13 @@ export function createArtifactStore() {
 			const saved = artifacts.get(threadId) ?? [];
 			if (!saved.some((item) => item.artifactId === activeArtifactId)) {
 				activeArtifactId = saved.at(-1)?.artifactId ?? null;
-				if (!activeArtifactId) canvasMode = 'hidden';
+				if (!activeArtifactId && !interrupted) canvasMode = 'hidden';
 			}
 		}
 	}
 
 	function setActiveArtifact(artifactId: string): void {
+		interrupted = null;
 		activeArtifactId = artifactId;
 		selectedVersion = null;
 		versionPanelOpen = false;
@@ -205,6 +211,7 @@ export function createArtifactStore() {
 	}
 
 	function closeCanvas(): void {
+		interrupted = null;
 		dismissed = streamingArtifacts.size > 0;
 		canvasMode = 'hidden';
 		activeArtifactId = null;
@@ -523,6 +530,7 @@ export function createArtifactStore() {
 	}
 
 	function clearOnLogout(): void {
+		interrupted = null;
 		generation++;
 		loadRevision++;
 		dismissed = false;
@@ -542,6 +550,9 @@ export function createArtifactStore() {
 	}
 
 	return {
+		get interrupted() {
+			return interrupted;
+		},
 		get activeArtifactId() {
 			return activeArtifactId;
 		},

@@ -14,7 +14,12 @@
  */
 
 import { expect, it } from 'vitest';
-import { artifactDownload, artifactPresentation, getArtifactTypeLabel } from './artifact-format';
+import {
+	artifactDownload,
+	artifactPresentation,
+	progressiveSource,
+	getArtifactTypeLabel
+} from './artifact-format';
 
 it.each([
 	['formatted_document', 'document', '.md', 'text/markdown;charset=utf-8'],
@@ -91,4 +96,24 @@ it('never promotes pending or unrelated sources to web pages', () => {
 	]) {
 		expect(artifactPresentation(type, 'html', '<main>Test</main>')).toBe(type);
 	}
+});
+
+it('only streams readable documents and standalone code progressively', () => {
+	for (const type of [
+		null,
+		'interactive_component',
+		'vector_graphic',
+		'diagram',
+		'image',
+		'chart',
+		'data_table',
+		'spreadsheet'
+	])
+		expect(progressiveSource(type, null, 'partial')).toBe(false);
+	for (const partial of ['<', '  <!do', '<style>', '<main>'])
+		expect(progressiveSource('document', null, partial)).toBe(false);
+	expect(progressiveSource('document', 'html', 'body {')).toBe(false);
+	expect(progressiveSource('document', null, 'A regular paragraph')).toBe(true);
+	for (const type of ['code', 'rich_document', 'formatted_document'])
+		expect(progressiveSource(type, 'html', '<main>')).toBe(true);
 });

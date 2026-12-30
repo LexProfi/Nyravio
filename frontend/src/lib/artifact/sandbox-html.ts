@@ -24,8 +24,8 @@
  * - Content is delivered via postMessage after the sandbox runtime signals
  *   readiness. The runtime writes the HTML via document.open/write/close —
  *   the HTTP CSP persists through document replacement.
- * - No CSP meta tags are injected into user HTML. The HTTP header is the
- *   sole authority for the security policy.
+ * - Static documents also disable scripts and nested frames. The HTTP header is the
+ *   minimum policy for every preview.
  * - Multi-file resource resolution (DOMParser) runs inside the sandbox where
  *   connect-src 'none' prevents any network side-effects (R4-11).
  */
@@ -56,4 +56,17 @@ export function wrapFragmentHtml(
 		fragment +
 		`</body></html>`
 	);
+}
+
+export function buildSandboxHtml(source: string, dark: boolean, webPage: boolean): string {
+	const theme = dark ? 'dark' : 'light';
+	const bgColor = dark ? '#1a1a2e' : '#ffffff';
+	const textColor = dark ? '#e0e0e0' : '#1a1a2e';
+	const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(source);
+
+	const html = isFullHtml ? source : wrapFragmentHtml(source, theme, bgColor, textColor);
+	if (!webPage) return html;
+	// Tighten the runtime's response policy before parsing any static page content.
+	const policy = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; frame-src 'none'">`;
+	return html.replace(/^(?:\s*<!doctype\s+html\s*>)?/i, '$&' + policy);
 }

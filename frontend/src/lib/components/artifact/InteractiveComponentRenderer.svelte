@@ -13,12 +13,14 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import GenerationMask from '../GenerationMask.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
 	import { downloadSource } from './artifact-format';
-	import { SANDBOX_RUNTIME_URL, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
+	import { SANDBOX_RUNTIME_URL, buildSandboxHtml } from '#lib/artifact/sandbox-html.ts';
 
 	let {
+		onsettled,
 		content,
 		isStreaming,
 		webPage = false,
@@ -26,6 +28,7 @@
 		onstartedit,
 		oncontentchange
 	}: {
+		onsettled?: () => void;
 		content: string;
 		isStreaming: boolean;
 		webPage?: boolean;
@@ -79,27 +82,15 @@
 		oncontentchange?.(newContent);
 	}
 
-	function buildSandboxHtml(source: string, dark: boolean): string {
-		const theme = dark ? 'dark' : 'light';
-		const bgColor = dark ? '#1a1a2e' : '#ffffff';
-		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
-		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(source);
-
-		const html = isFullHtml ? source : wrapFragmentHtml(source, theme, bgColor, textColor);
-		if (!webPage) return html;
-		// Tighten the runtime's response policy before parsing any static page content.
-		const policy = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; frame-src 'none'">`;
-		return html.replace(/^(?:\s*<!doctype\s+html\s*>)?/i, '$&' + policy);
-	}
-
 	const sandboxDoc = $derived.by(() => {
+		if (isStreaming) return '';
 		if (!canPreview || showSource) {
 			if (!isEditing) return '';
 			const dark = themeStore.resolved === 'dark';
-			return buildSandboxHtml(debouncedContent, dark);
+			return buildSandboxHtml(debouncedContent, dark, webPage);
 		}
 		const dark = themeStore.resolved === 'dark';
-		return buildSandboxHtml(isEditing ? debouncedContent : content, dark);
+		return buildSandboxHtml(isEditing ? debouncedContent : content, dark, webPage);
 	});
 
 	// Sandbox iframe loads /_sandbox/runtime.html via HTTP — the response
@@ -107,19 +98,29 @@
 	// document.open/write/close. Content is delivered via postMessage after
 	// the runtime signals readiness. renderKey changes on every content/theme
 	// update, triggering an iframe navigation (reload) to re-initialize.
+	// Pending copy text from sandbox — stored until the user performs an
+	// explicit action (click) to write it to the clipboard. Auto-writing
+	// to clipboard from sandboxed content is a security concern because
+	// the user may not expect arbitrary text from artifacts to overwrite
+	// their clipboard.
+	let pendingCopyText = $state<string | null>(null);
+
 	let renderKey = $state(0);
 	let initSent = $state(false);
 
-	$effect(() => {
+	$effect.pre(() => {
 		const html = sandboxDoc;
 		if (!html) return;
 		renderKey = untrack(() => renderKey) + 1;
 		initSent = false;
+		iframeCrashed = false;
 		iframeLoaded = false;
 		pendingCopyText = null;
 	});
 
-	const sandboxUrl = $derived(sandboxDoc ? `${SANDBOX_RUNTIME_URL}?r=${renderKey}` : null);
+	const sandboxUrl = $derived(
+		sandboxDoc && renderKey ? `${SANDBOX_RUNTIME_URL}?r=${renderKey}` : null
+	);
 
 	function sendContentToSandbox() {
 		if (!sandboxFrame?.contentWindow || !sandboxDoc) return;
@@ -134,13 +135,6 @@
 		);
 	}
 
-	// Pending copy text from sandbox — stored until the user performs an
-	// explicit action (click) to write it to the clipboard. Auto-writing
-	// to clipboard from sandboxed content is a security concern because
-	// the user may not expect arbitrary text from artifacts to overwrite
-	// their clipboard.
-	let pendingCopyText = $state<string | null>(null);
-
 	function handleMessage(e: MessageEvent) {
 		if (!sandboxFrame || e.source !== sandboxFrame.contentWindow) return;
 		if (!e.data || typeof e.data !== 'object') return;
@@ -154,8 +148,9 @@
 			sendContentToSandbox();
 		} else if (e.data.type === 'nyravio:rendered') {
 			// Reject stale rendered signals from previous generations.
-			if (e.data.generation !== renderKey) return;
+			if (!initSent || iframeCrashed || e.data.generation !== renderKey) return;
 			iframeLoaded = true;
+			onsettled?.();
 			iframeCrashed = false;
 		} else if (e.data.type === 'nyravio:copy' && typeof e.data.text === 'string') {
 			// Reject clipboard from stale sandbox instances.
@@ -193,6 +188,7 @@
 	let crashTimer: ReturnType<typeof setTimeout> | null = null;
 
 	$effect(() => {
+		void renderKey;
 		if (!canPreview || showSource || iframeLoaded) {
 			if (crashTimer) clearTimeout(crashTimer);
 			return;
@@ -201,8 +197,9 @@
 		crashTimer = setTimeout(() => {
 			if (!iframeLoaded && canPreview && !showSource) {
 				iframeCrashed = true;
+				onsettled?.();
 				crashMessage =
-					'The interactive component stopped responding. View the source below or download it to run externally.';
+					'Preview did not respond. Select Source to inspect this version or retry Preview.';
 			}
 		}, 5000);
 
@@ -251,7 +248,10 @@
 			<button
 				type="button"
 				class="header-action-btn"
-				onclick={() => (showSource = !showSource)}
+				onclick={() => {
+					showSource = !showSource;
+					if (showSource) onsettled?.();
+				}}
 				aria-label={showSource ? 'Show preview' : 'View source'}
 			>
 				{#if showSource}
@@ -318,7 +318,10 @@
 				<button
 					type="button"
 					class="header-action-btn edit-btn"
-					onclick={onstartedit}
+					onclick={() => {
+						showSource = false;
+						onstartedit?.();
+					}}
 					aria-label="Edit"
 					title="Edit"
 				>
@@ -409,16 +412,16 @@
 			</div>
 			<div class="preview-panel">
 				<div class="preview-container">
-					{#if !iframeLoaded}
+					{#if iframeCrashed}<p role="alert">{crashMessage}</p>{:else if !iframeLoaded}
 						<div class="loading-overlay">
-							<div class="shimmer-block" aria-label="Loading component..."></div>
+							<GenerationMask label="Building preview" />
 						</div>
 					{/if}
-					{#if sandboxUrl}
+					{#if sandboxUrl && !iframeCrashed}
 						<iframe
 							bind:this={sandboxFrame}
 							class="sandbox-frame"
-							class:loaded={iframeLoaded}
+							style:visibility={iframeLoaded ? 'visible' : 'hidden'}
 							src={sandboxUrl}
 							sandbox="allow-scripts"
 							title="Interactive component preview"
@@ -429,24 +432,12 @@
 			</div>
 		</div>
 	{:else if showSource}
-		<div class="source-content">
-			<pre class="source-pre"><code
-					>{content}{#if isStreaming}<span class="streaming-cursor" aria-hidden="true"
-						></span>{/if}</code
-				></pre>
-		</div>
+		<div class="source-content"><pre class="source-pre"><code>{content}</code></pre></div>
 	{:else if isStreaming}
-		<div class="streaming-container">
-			<div class="source-content">
-				<pre class="source-pre"><code
-						>{content}<span class="streaming-cursor" aria-hidden="true"></span></code
-					></pre>
-			</div>
-			<div class="streaming-indicator" aria-live="polite">Generating...</div>
-		</div>
+		<div class="preview-container"><GenerationMask label="Building preview" /></div>
 	{:else if iframeCrashed}
 		<div class="crash-container">
-			<div class="crash-message">
+			<div class="crash-message" role="alert">
 				<svg
 					width="14"
 					height="14"
@@ -464,21 +455,20 @@
 				</svg>
 				<span>{crashMessage}</span>
 			</div>
-			<pre class="crash-source"><code>{content}</code></pre>
 		</div>
 	{:else if canPreview}
 		<div class="preview-container" class:fixed-preview={webPage && previewWidth > 0}>
-			{#if !iframeLoaded}
+			{#if !iframeLoaded && !onsettled}
 				<div class="loading-overlay">
-					<div class="shimmer-block" aria-label="Loading component..."></div>
+					<GenerationMask label="Building preview" />
 				</div>
 			{/if}
-			{#if sandboxUrl}
+			{#if sandboxUrl && !iframeCrashed}
 				<iframe
 					bind:this={sandboxFrame}
 					class="sandbox-frame"
 					style:width={webPage && previewWidth > 0 ? previewWidth + 'px' : undefined}
-					class:loaded={iframeLoaded}
+					style:visibility={iframeLoaded ? 'visible' : 'hidden'}
 					src={sandboxUrl}
 					sandbox="allow-scripts"
 					title="Interactive component preview"
@@ -569,31 +559,6 @@
 		word-break: break-word;
 	}
 
-	.streaming-container {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		overflow: hidden;
-		position: relative;
-	}
-
-	.streaming-container .source-content {
-		flex: 1;
-		overflow: auto;
-	}
-
-	.streaming-indicator {
-		position: absolute;
-		bottom: var(--space-3);
-		right: var(--space-3);
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-		background: var(--color-surface-elevated);
-		padding: var(--space-1) var(--space-2);
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--color-border-subtle);
-	}
-
 	.preview-container {
 		flex: 1;
 		position: relative;
@@ -605,8 +570,6 @@
 		height: 100%;
 		border: none;
 		background: var(--color-surface);
-		opacity: 0;
-		transition: opacity var(--duration-fast) var(--ease-out);
 	}
 
 	.fixed-preview {
@@ -628,10 +591,6 @@
 		border-radius: var(--radius-sm);
 		padding: var(--space-1);
 	}
-	.sandbox-frame.loaded {
-		opacity: 1;
-	}
-
 	.loading-overlay {
 		position: absolute;
 		inset: 0;
@@ -640,21 +599,6 @@
 		justify-content: center;
 		background: var(--color-surface);
 		z-index: 1;
-	}
-
-	.shimmer-block {
-		width: 60%;
-		max-width: 400px;
-		height: 200px;
-		border-radius: var(--radius-md);
-		background: linear-gradient(
-			90deg,
-			var(--color-surface-sunken) 25%,
-			var(--color-surface-elevated) 50%,
-			var(--color-surface-sunken) 75%
-		);
-		background-size: 200% 100%;
-		animation: shimmer 1.5s ease-in-out infinite;
 	}
 
 	.crash-container {
@@ -679,19 +623,6 @@
 	.crash-message svg {
 		flex-shrink: 0;
 		margin-top: 2px;
-	}
-
-	.crash-source {
-		margin: 0;
-		padding: var(--space-3);
-		font-family: var(--font-mono);
-		font-size: var(--font-size-sm);
-		line-height: var(--line-height-relaxed);
-		color: var(--color-text-secondary);
-		white-space: pre-wrap;
-		word-break: break-word;
-		background: var(--color-surface-sunken);
-		border-radius: var(--radius-md);
 	}
 
 	.empty-container {
@@ -744,15 +675,6 @@
 
 	.copy-banner-btn:hover {
 		opacity: 0.85;
-	}
-
-	.streaming-cursor {
-		display: inline-block;
-		width: 2px;
-		height: 1em;
-		background: var(--color-accent-base);
-		vertical-align: text-bottom;
-		animation: blink 1s step-end infinite;
 	}
 
 	.edit-btn {
@@ -814,16 +736,6 @@
 		}
 		100% {
 			background-position: -200% 0;
-		}
-	}
-
-	@keyframes blink {
-		0%,
-		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0;
 		}
 	}
 </style>

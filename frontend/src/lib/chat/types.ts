@@ -233,7 +233,7 @@ export interface StreamChunk {
 	};
 	artifact?: {
 		id: string;
-		type: string;
+		type?: string | null;
 		title?: string;
 		language?: string;
 		content_delta?: string;

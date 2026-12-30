@@ -500,6 +500,8 @@ test.describe('Canvas previews', () => {
 		await expect(page.locator('.canvas-content')).toContainText('Diagram render failed', {
 			timeout: 15000
 		});
+		await expect(page.locator('.canvas-content')).not.toContainText('invalid graph text');
+		await page.getByRole('button', { name: 'View source', exact: true }).click();
 		await expect(page.locator('.canvas-content')).toContainText('invalid graph text');
 		await expect(page.locator('body > div[id^="dmermaid"]')).toHaveCount(0);
 	});
@@ -848,6 +850,67 @@ test('mixed page source stays inert even with an embedded script', async ({ page
 	await navigateToThread(page, 't-render');
 	await page.locator('.artifact-ref-card').click();
 	const canvas = page.locator('.canvas-content');
+	await expect(canvas.getByText('Preview unavailable for this format.')).toBeVisible();
+	await expect(canvas.locator('pre code,iframe,script')).toHaveCount(0);
+	await canvas.getByRole('button', { name: 'View source' }).click();
 	await expect(canvas.locator('pre code')).toHaveText(source);
 	await expect(canvas.locator('iframe,script')).toHaveCount(0);
+});
+
+test('a multi-file application opens the validated HTML entry in the sandbox', async ({ page }) => {
+	await setupArtifactThread(page, 'interactive_component', '');
+	await page.route('**/api/artifacts/art-diagram-1', (route) =>
+		route.fulfill({
+			json: {
+				version: 1,
+				content: '',
+				files: [
+					{
+						path: 'index.html',
+						content: '<main>Station</main><script src="station.js"></script>',
+						contentType: 'text/html'
+					},
+					{
+						path: 'station.js',
+						content: 'document.querySelector("main").textContent="Station ready"',
+						contentType: 'text/javascript'
+					}
+				]
+			}
+		})
+	);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	const canvas = page.locator('.canvas-content');
+	await expect(canvas.frameLocator('iframe').getByText('Station ready')).toBeVisible();
+	await expect(canvas.locator('.generation')).toHaveCount(0);
+	await expect(canvas.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
+});
+
+test('a mixed document project cannot enable an active preview through its file tabs', async ({
+	page
+}) => {
+	await setupArtifactThread(page, 'document', '');
+	await page.route('**/api/artifacts/art-diagram-1', (route) =>
+		route.fulfill({
+			json: {
+				version: 1,
+				content: '',
+				files: [
+					{
+						path: 'index.html',
+						content: '# Notes\n<script>alert(1)</script>',
+						contentType: 'text/html'
+					}
+				]
+			}
+		})
+	);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	const canvas = page.locator('.canvas-content');
+	await canvas.getByRole('button', { name: 'View source' }).click();
+	await expect(canvas.getByText('index.html').first()).toBeVisible();
+	await expect(canvas.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
+	await expect(canvas.locator('iframe')).toHaveCount(0);
 });
