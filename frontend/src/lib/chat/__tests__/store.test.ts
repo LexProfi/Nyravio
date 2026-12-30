@@ -490,6 +490,17 @@ describe('chatStore.followUpSuggestions', () => {
 });
 
 describe('sharing a conversation', () => {
+	it('keeps lifetime out of rotation and requires review before publishing edits', async () => {
+		const { chatStore } = await import('../store.svelte');
+		fetchMock.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 't' }])));
+		await chatStore.loadThreads();
+		await expect(chatStore.updateSharing('t', 'update')).rejects.toThrow('Review required');
+		fetchMock.mockResolvedValueOnce(mockFetchJson({ shareId: 'replacement' }));
+		await chatStore.updateSharing('t', 'reissue', 12);
+		const url = String(fetchMock.mock.calls.at(-1)?.[0]);
+		expect(url).toContain('action=REISSUE');
+		expect(url).not.toContain('expiresInHours');
+	});
 	it('serializes changes and preserves a newly created link across a stale list response', async () => {
 		const { chatStore } = await import('../store.svelte');
 		const page = mockPageResponse([{ id: 't', shareId: null }]);

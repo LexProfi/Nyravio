@@ -305,6 +305,17 @@ export interface SharingPolicy {
 	defaultHours: number;
 	revision: number;
 }
+export interface SnapshotReview {
+	confirmation: string;
+	previousTitle: string | null;
+	title: string | null;
+	changes: {
+		status: 'Added' | 'Changed' | 'Removed' | 'Unchanged';
+		before: SharedChatMessage | null;
+		after: SharedChatMessage | null;
+	}[];
+}
+
 export interface Publication {
 	snapshot?: { capturedAt: string; includeCanvas: boolean } | null;
 	tenantHint?: string | null;

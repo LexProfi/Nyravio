@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { Publication, ShareAction } from './types.ts';
+import type { Publication, ShareAction, SnapshotReview } from './types.ts';
 import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 import { authService } from '#lib/auth/service.svelte.ts';
 import { api, getApiBaseUrl, getAuthHeaders, getSessionSignal } from '#lib/api/client.ts';
@@ -1469,12 +1469,29 @@ async function exportThread(threadId: string): Promise<void> {
 	URL.revokeObjectURL(objectUrl);
 }
 
+async function reviewSharing(threadId: string, state: Publication, includeCanvas: boolean) {
+	if (!state.publicationId || !threads.some((t) => t.id === threadId))
+		throw new Error('Unavailable publication');
+	const guard = authService.createSessionGuard();
+	const params = new SvelteURLSearchParams({
+		revision: String(state.policy.revision),
+		publicationId: state.publicationId,
+		includeCanvas: String(includeCanvas)
+	});
+	const result = await api.post<SnapshotReview>(
+		'/api/threads/' + threadId + '/share/review?' + params
+	);
+	if (!guard.isValid() || !result.confirmation) throw new Error('Review unavailable');
+	return result;
+}
+
 async function updateSharing(
 	threadId: string,
 	operation: ShareAction,
 	hours?: number,
 	state?: Publication,
-	includeCanvas = false
+	includeCanvas = false,
+	confirmation?: string
 ) {
 	if (!threads.some((t) => t.id === threadId) || shareOperations.has(threadId))
 		throw new Error('Cannot update sharing');
@@ -1489,11 +1506,18 @@ async function updateSharing(
 		const params = new SvelteURLSearchParams({ action: operation.toUpperCase() });
 		if (includeCanvas && (operation === 'create' || operation === 'update'))
 			params.set('includeCanvas', 'true');
-		if (operation !== 'update' && hours !== undefined) params.set('expiresInHours', String(hours));
+		if ((operation === 'create' || operation === 'renew') && hours !== undefined)
+			params.set('expiresInHours', String(hours));
 		if (state) params.set('revision', String(state.policy.revision));
 		if (operation !== 'create' && state?.publicationId)
 			params.set('publicationId', state.publicationId);
-		const result = await api.post<Publication>(route + '?' + params);
+		if (operation === 'update' && !confirmation) throw new Error('Review required');
+		const result = await api.post<Publication>(
+			route + '?' + params,
+			undefined,
+			false,
+			operation === 'update' ? { 'X-Snapshot-Review': confirmation! } : undefined
+		);
 		if (!guard.isValid() || !result.shareId) throw new Error('Missing share link');
 		return result;
 	} finally {
@@ -2132,6 +2156,7 @@ export const chatStore = {
 	deleteThread,
 	exportThread,
 	shareOperation: (id: string) => shareOperations.get(id),
+	reviewSharing,
 	updateSharing,
 
 	loadArchivedThreads,

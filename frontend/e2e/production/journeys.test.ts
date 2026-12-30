@@ -397,6 +397,15 @@ test('public share exposes the conversation only until revocation', async ({ pag
 		await expect(guest.getByText(/later question/)).toHaveCount(0);
 		const updated = page.waitForResponse((r) => r.url().includes('action=UPDATE'));
 		await page.getByRole('button', { name: 'Update snapshot' }).click();
+		await expect(
+			page.getByRole('dialog').getByText('Private followup', { exact: true })
+		).toBeVisible();
+		await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+		await guest.reload();
+		await expect(guest.getByText('Public answer', { exact: true })).toBeVisible();
+		await expect(guest.getByText('Private followup')).toHaveCount(0);
+		await page.getByRole('button', { name: 'Update snapshot' }).click();
+		await page.getByRole('button', { name: 'Confirm update' }).click();
 		expect((await updated).ok()).toBe(true);
 		await guest.reload();
 		await expect(guest.getByText('Private followup', { exact: true })).toBeVisible();

@@ -43,6 +43,7 @@
 			const res = await fetch('/api/shared/view?page=' + index + '&size=50&sort=createdAt,asc', {
 				headers: {
 					'X-Share-Key': key,
+					...(index && thread ? { 'X-Snapshot-Time': thread.updatedAt } : {}),
 					...(hint ? { 'X-Tenant-Id': decodeURIComponent(hint) } : {})
 				},
 				signal: controller.signal,

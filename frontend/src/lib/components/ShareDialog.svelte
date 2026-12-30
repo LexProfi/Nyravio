@@ -17,7 +17,13 @@
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { api } from '#lib/api/client.ts';
-	import type { Publication, ShareAction, ThreadSummary } from '#lib/chat/types.ts';
+	import type {
+		Publication,
+		ShareAction,
+		ThreadSummary,
+		SnapshotReview,
+		SharedChatMessage
+	} from '#lib/chat/types.ts';
 	import { toast } from 'svelte-sonner';
 	import Button from './Button.svelte';
 	import Spinner from './Spinner.svelte';
@@ -37,6 +43,8 @@
 	let dialogRef: HTMLDivElement | undefined = $state(undefined);
 	let previouslyFocused: Element | null = $state(null);
 	let publication = $state<Publication>();
+	let review = $state<SnapshotReview>();
+	let notice = $state('');
 	let busy = $state(false);
 	let copied = $state(false);
 	let revoked = $state(false);
@@ -64,6 +72,7 @@
 			: ''
 	);
 	function apply(next: Publication) {
+		review = undefined;
 		publication = next;
 		includeCanvas = next.snapshot?.includeCanvas ?? false;
 		now = Date.parse(next.serverTime);
@@ -73,6 +82,8 @@
 	$effect(() => {
 		const id = open ? thread?.id : null;
 		const ticket = ++generation;
+		review = undefined;
+		notice = '';
 		publication = undefined;
 		busy = false;
 		failure = false;
@@ -109,15 +120,43 @@
 		}, 1000);
 		return () => clearInterval(timer);
 	});
+	async function preview() {
+		if (!thread || !publication || busy) return;
+		const ticket = generation;
+		busy = true;
+		notice = '';
+		try {
+			const next = await chatStore.reviewSharing(thread.id, publication, includeCanvas);
+			if (ticket === generation) {
+				review = next;
+				dialogRef?.scrollTo(0, 0);
+			}
+		} catch {
+			if (ticket === generation)
+				notice =
+					'Review unavailable. Wait for generation to finish or reopen sharing to check access.';
+		} finally {
+			if (ticket === generation) busy = false;
+		}
+	}
 	async function change(action: ShareAction) {
-		if (!thread || busy || !publication || (action !== 'revoke' && !valid)) return;
+		if (!thread || busy || !publication || ((action === 'create' || action === 'renew') && !valid))
+			return;
 		const ticket = generation;
 		busy = true;
 		revoked = false;
+		notice = '';
 		copied = false;
 		const id = thread.id;
 		try {
-			const next = await chatStore.updateSharing(id, action, hours, publication, includeCanvas);
+			const next = await chatStore.updateSharing(
+				id,
+				action,
+				hours,
+				publication,
+				includeCanvas,
+				review?.confirmation
+			);
 			if (ticket !== generation) return;
 			if (next) apply(next);
 			else {
@@ -133,7 +172,10 @@
 			}
 		} catch {
 			if (ticket !== generation) return;
-			toast.error('Failed to ' + action + ' share link');
+			if (action === 'update') {
+				review = undefined;
+				notice = 'Update not confirmed. Review the latest snapshot again.';
+			} else toast.error('Failed to ' + action + ' share link');
 			try {
 				const current = await api.get<Publication>('/api/threads/' + id + '/share');
 				if (ticket === generation) apply(current);
@@ -227,10 +269,49 @@
 	>
 		<h2 id="share-dialog-title" class="share-title">Share conversation</h2>
 
+		{#if notice}<p role="alert">{notice}</p>{/if}
 		{#if failure}
 			<p role="alert">Sharing settings are unavailable. Reopen to try again.</p>
 		{:else if !publication}
 			<div class="share-loading"><Spinner size="sm" />Checking access…</div>
+		{:else if review && active}
+			{@const proposal = review}
+			<h3>Review snapshot</h3>
+			<p class="share-hint">
+				Anyone with the current link will see the proposed content immediately. The address and
+				expiry stay the same. Removed content may already have been copied.
+			</p>
+			<strong
+				>{proposal.changes.filter((c) => c.status === 'Added').length} added · {proposal.changes.filter(
+					(c) => c.status === 'Changed'
+				).length} changed · {proposal.changes.filter((c) => c.status === 'Removed').length} removed</strong
+			>
+			<section class="review" aria-label="Proposed public content">
+				{#if proposal.previousTitle !== proposal.title}<p>
+						Previous title · {proposal.previousTitle ?? 'Untitled conversation'}
+					</p>{/if}
+				<h4>{proposal.title ?? 'Untitled conversation'}</h4>
+				{#each proposal.changes as item, n (n)}
+					<details open={item.status !== 'Unchanged'}>
+						<summary
+							>{item.status} · {(item.after ?? item.before)?.role === 'USER'
+								? 'User'
+								: 'Assistant'}</summary
+						>
+						{#if item.before && item.status !== 'Unchanged'}<b>Previously public</b
+							>{@render material(item.before)}{/if}
+						{#if item.after}<b>Proposed</b>{@render material(item.after)}{/if}
+					</details>
+				{/each}
+			</section>
+			<div class="choices">
+				<Button variant="secondary" disabled={busy} onclick={() => (review = undefined)}
+					>Cancel</Button
+				>
+				<Button variant="primary" disabled={busy} onclick={() => change('update')}
+					>Confirm update</Button
+				>
+			</div>
 		{:else}
 			{#if revoked}<p class="share-revoked" role="status">
 					Link revoked. This conversation is no longer shared.
@@ -276,11 +357,8 @@
 				>
 				{#if active}
 					<div class="choices">
-						<Button
-							variant="secondary"
-							size="sm"
-							disabled={busy || !valid}
-							onclick={() => change('update')}>Update snapshot</Button
+						<Button variant="secondary" size="sm" disabled={busy} onclick={preview}
+							>Update snapshot</Button
 						>
 						{#if publication.snapshot}<span class="share-hint"
 								>Captured {new Date(publication.snapshot.capturedAt).toLocaleString()}</span
@@ -288,7 +366,7 @@
 					</div>
 				{/if}
 				<label class="lifetime"
-					>{active ? 'Extend by or replace for' : 'Link lifetime'} (hours)
+					>{active ? 'Extend by' : 'Link lifetime'} (hours)
 					<input
 						type="number"
 						min="1"
@@ -314,15 +392,12 @@
 								remaining + (hours ?? publication.policy.defaultHours) * 3600 > 8760 * 3600}
 							onclick={() => change('renew')}>Extend link</Button
 						>
-						<Button
-							variant="secondary"
-							size="sm"
-							disabled={busy || !valid}
-							onclick={() => change('reissue')}>Replace link</Button
+						<Button variant="secondary" size="sm" disabled={busy} onclick={() => change('reissue')}
+							>Replace link</Button
 						>
 					</div>
 					<p class="share-hint">
-						Extending or replacing keeps the snapshot. Replacing invalidates the old one
+						Replacing keeps the snapshot and expiration time, and invalidates the old link
 						immediately. Revoking stops future access. Copies already received cannot be recalled.
 					</p>
 				{:else}<Button variant="primary" disabled={busy || !valid} onclick={() => change('create')}
@@ -336,13 +411,46 @@
 			{/if}
 		{/if}
 
-		<div class="share-actions">
-			<Button variant="secondary" size="sm" onclick={onclose}>Done</Button>
-		</div>
+		{#if !review || !active}<div class="share-actions">
+				<Button variant="secondary" size="sm" onclick={onclose}>Done</Button>
+			</div>{/if}
 	</div>
 {/if}
 
+{#snippet material(message: SharedChatMessage)}
+	<pre>{message.content}</pre>
+	{#if message.finishReason === 'partial'}<small>Partial answer</small>{/if}
+	{#each message.reactions as reaction, i (i)}{reaction.emoji}{/each}
+	{#each message.canvases ?? [] as canvas, i (i)}<h4>
+			{canvas.title || 'Canvas'} · v{canvas.version}
+		</h4>
+		<pre>{canvas.content}</pre>{/each}
+{/snippet}
+
 <style>
+	.review {
+		max-height: 45dvh;
+		min-height: 9rem;
+		overflow: auto;
+		overflow-wrap: anywhere;
+		font-size: var(--font-size-sm);
+		padding: var(--space-2);
+		background: var(--color-surface-sunken);
+		border-radius: var(--radius-md);
+	}
+	.review pre {
+		white-space: pre-wrap;
+		font: inherit;
+		margin: var(--space-2) 0;
+	}
+	.review summary {
+		cursor: pointer;
+		padding: var(--space-2) 0;
+	}
+	.review details {
+		border-top: 1px solid var(--color-border);
+	}
+
 	.choices {
 		display: flex;
 		gap: var(--space-2);
