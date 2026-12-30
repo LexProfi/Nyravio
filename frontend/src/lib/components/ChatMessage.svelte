@@ -166,7 +166,9 @@
 	const phase = $derived(
 		!isStreaming
 			? 'idle'
-			: (responsePhase ??
+			: pendingApprovals.length
+				? 'approval'
+				: (responsePhase ??
 					(toolCalls.length
 						? 'tools'
 						: displayContent.trim()
@@ -554,16 +556,25 @@
 	{/if}
 	{#if !isUser}
 		{#each toolCalls as tc, index (index + ':' + tc.id)}
-			{#if (isStreaming && tc.status === 'awaiting_approval') || (tc.status === 'failed' && !(tc.name === 'web_search' && notice)) || tc.name === GENERATE_IMAGE_TOOL || tc.name === 'remember' || tc.name === 'forget'}
+			{@const approval = pendingApprovals.find((a) =>
+				a.toolCallId
+					? a.toolCallId === tc.id
+					: a.toolName === tc.name &&
+						toolCalls.filter((t) => t.name === tc.name).length === 1 &&
+						pendingApprovals.filter((t) => t.toolName === tc.name).length === 1
+			)}
+			{@const visible =
+				tc.status === 'awaiting_approval'
+					? isStreaming && (!approval || approval === pendingApprovals[0])
+					: (tc.status === 'failed' && !(tc.name === 'web_search' && notice)) ||
+						tc.name === GENERATE_IMAGE_TOOL ||
+						tc.name === 'remember' ||
+						tc.name === 'forget'}
+			{#if visible}
 				<ToolCallBlock
 					toolCall={tc}
-					approval={pendingApprovals.find((a) =>
-						a.toolCallId
-							? a.toolCallId === tc.id
-							: a.toolName === tc.name &&
-								toolCalls.filter((t) => t.name === tc.name).length === 1 &&
-								pendingApprovals.filter((t) => t.toolName === tc.name).length === 1
-					)}
+					{approval}
+					queueSize={pendingApprovals.length}
 					{onapprove}
 					{onreject}
 					{oncancelall}

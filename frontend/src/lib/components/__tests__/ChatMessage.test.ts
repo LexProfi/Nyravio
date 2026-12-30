@@ -264,7 +264,7 @@ describe('ChatMessage', () => {
 				onreject: vi.fn(),
 				oncancelall: vi.fn()
 			});
-			expect(screen.getByText('Approval required')).toBeTruthy();
+			expect(screen.getByText('Send an email?')).toBeTruthy();
 		});
 
 		it('shows fallback when no approval matches tool call', () => {
@@ -286,7 +286,7 @@ describe('ChatMessage', () => {
 				onreject: vi.fn(),
 				oncancelall: vi.fn()
 			});
-			expect(screen.queryByText('Approval required')).toBeNull();
+			expect(screen.queryByText('Send an email?')).toBeNull();
 			expect(screen.getByText('Awaiting approval…')).toBeTruthy();
 		});
 
@@ -310,7 +310,7 @@ describe('ChatMessage', () => {
 				onreject: vi.fn(),
 				oncancelall: vi.fn()
 			});
-			await fireEvent.click(screen.getByText('Approve'));
+			await fireEvent.click(screen.getByText('Allow once'));
 			expect(onapprove).toHaveBeenCalledWith('apr-1', undefined);
 		});
 
@@ -334,7 +334,7 @@ describe('ChatMessage', () => {
 				onreject,
 				oncancelall: vi.fn()
 			});
-			await fireEvent.click(screen.getByText('Reject'));
+			await fireEvent.click(screen.getByText('Decline'));
 			expect(onreject).toHaveBeenCalledWith('apr-1');
 		});
 
@@ -358,6 +358,7 @@ describe('ChatMessage', () => {
 				onreject: vi.fn(),
 				oncancelall
 			});
+			await fireEvent.click(screen.getByText('Details'));
 			await fireEvent.click(screen.getByText('Cancel all'));
 			expect(oncancelall).toHaveBeenCalledOnce();
 		});
