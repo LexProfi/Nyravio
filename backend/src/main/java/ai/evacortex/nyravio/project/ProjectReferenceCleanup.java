@@ -17,4 +17,5 @@ package ai.evacortex.nyravio.project;
 /** Release references owned by other modules before deleting a locked project. */
 public interface ProjectReferenceCleanup {
     void release(Project project);
+    void memberRemoved(Project project, String userId, String actorId);
 }

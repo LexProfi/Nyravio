@@ -1033,7 +1033,7 @@ test('approval decisions keep the panel and redact failed tool diagnostics', asy
 		return r.fulfill({ status: 204 });
 	});
 	await send('alpha');
-	for (const [index, choice] of ['Approve', 'Reject'].entries()) {
+	for (const [index, choice] of ['Allow once', 'Decline'].entries()) {
 		const id = 'a' + index,
 			name = 'personal::Calendar::add_event';
 		await emit('alpha', callChunk(id, name));
@@ -1156,4 +1156,161 @@ test('mobile activity respects a reader who has scrolled away', async ({ page })
 	expect(await row.evaluate((el) => el.clientHeight)).toBe(height);
 	expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 	expect(await list.evaluate((el) => el.scrollTop)).toBe(50);
+});
+
+test('approval queue resets scope, handles failed submission and cancels outstanding calls', async ({
+	page
+}) => {
+	const { send, emit } = await workspace(page);
+	const decisions: unknown[] = [];
+	await page.route('**/api/tool-approvals/*', (r) => {
+		decisions.push(r.request().postDataJSON());
+		return r.fulfill({ status: decisions.length === 1 ? 409 : 204 });
+	});
+	await send('alpha');
+	const panel = page.locator('.approval-panel');
+	for (let i = 0; i < 3; i++) {
+		const id = 'approval' + i,
+			name = 'personal::Archive::search_conversations';
+		await emit('alpha', callChunk(id, name, i));
+		await emit('alpha', {
+			approval_required: {
+				approval_id: id,
+				tool_call_id: id,
+				tool_name: name,
+				server_name: 'Archive',
+				arguments: JSON.stringify({ query: 'Aurora ' + i }),
+				is_personal: true
+			}
+		});
+	}
+	await expect(panel).toHaveCount(1);
+	await expect(panel).toContainText('Aurora 0');
+	const button = (name: string) => panel.getByRole('button', { name, exact: true });
+	await button('Allow once').click();
+	await expect(panel.getByRole('alert')).toContainText('Decision not confirmed');
+	const duration = button('Permission duration');
+	await duration.focus();
+	await page.keyboard.press('Enter');
+	await expect(panel.getByRole('radio', { name: 'Allow once' })).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Escape');
+	await expect(duration).toBeFocused();
+	expect(decisions).toHaveLength(1);
+	await button('Allow for this conversation').click();
+	await expect(panel).toContainText('Aurora 1');
+	await expect(button('Allow once')).toBeVisible();
+	await button('Cancel all (2)').click();
+	await expect(panel).toHaveCount(0);
+	expect(decisions).toEqual([
+		{ decision: 'APPROVED', trustLevelGrant: null },
+		{ decision: 'APPROVED', trustLevelGrant: 'SESSION' },
+		...Array(2).fill({ decision: 'CANCELLED', trustLevelGrant: null })
+	]);
+});
+
+for (const width of [360, 390]) {
+	test(
+		'approval details wrap and persistent consent requires a separate click at ' + width + 'px',
+		async ({ page }) => {
+			const { send, emit } = await workspace(page);
+			await page.setViewportSize({ width, height: 810 });
+			await page.emulateMedia({
+				reducedMotion: 'reduce',
+				colorScheme: width === 360 ? 'dark' : 'light'
+			});
+			const grants: string[] = [];
+			await page.route('**/api/tool-approvals/*', (r) => {
+				grants.push(r.request().postDataJSON().trustLevelGrant);
+				return r.fulfill({ status: 204 });
+			});
+			await send('alpha');
+			const id = 'doc',
+				name = 'personal::Archive::read_document';
+			await emit('alpha', callChunk(id, name));
+			const path = 'Aurora'.repeat(100);
+			await emit('alpha', {
+				approval_required: {
+					approval_id: id,
+					tool_call_id: id,
+					tool_name: name,
+					server_name: 'Archive',
+					arguments: JSON.stringify({ path }),
+					tool_description: path,
+					is_personal: true
+				}
+			});
+			const panel = page.locator('.approval-panel');
+			await panel.getByRole('button', { name: 'Details' }).click();
+			await expect(panel.locator('pre')).toHaveText(JSON.stringify({ path }));
+			expect(
+				await panel.evaluate(
+					(el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth
+				)
+			).toBe(true);
+			await panel.getByRole('button', { name: 'Permission duration' }).click();
+			await panel.getByRole('radio', { name: 'Always allow' }).check();
+			expect(grants).toHaveLength(0);
+			await panel.getByRole('button', { name: 'Always allow' }).click();
+			await expect(panel).toHaveCount(0);
+			expect(grants).toEqual(['ALWAYS']);
+		}
+	);
+}
+
+test('external approval presents flat inputs and preserves ambiguous input on mobile', async ({
+	page
+}) => {
+	const { send, emit } = await workspace(page);
+	const decisions: string[] = [];
+	await page.route('**/api/tool-approvals/*', (r) => {
+		decisions.push(r.request().postDataJSON().decision);
+		return r.fulfill({ status: 204 });
+	});
+	await send('alpha');
+	await page.setViewportSize({ width: 360, height: 820 });
+	const panel = page.locator('.approval-panel');
+	const details = panel.getByRole('button', { name: 'Details' });
+	const raw = JSON.stringify({
+		record_id: '001',
+		notifyOwner: false,
+		recipients: ['alex@example.com', 'b'.repeat(100)],
+		limit: 30
+	});
+	const duplicate = '{"target":"one","target":"two"}';
+	for (const [index, args] of [raw, duplicate].entries()) {
+		const id = 'op' + index,
+			name = 'Projects::modify';
+		await emit('alpha', callChunk(id, name, index));
+		await emit('alpha', {
+			approval_required: {
+				approval_id: id,
+				tool_call_id: id,
+				tool_name: name,
+				server_name: 'Projects',
+				arguments: args,
+				is_personal: false
+			}
+		});
+		await expect(panel).toContainText('Projects');
+		if (!index) {
+			await expect(panel.getByRole('term')).toHaveText([
+				'Record id',
+				'Notify Owner',
+				'Recipients',
+				'Limit'
+			]);
+			await expect(panel.getByRole('listitem')).toHaveText(['alex@example.com', 'b'.repeat(100)]);
+			await expect(panel.locator('pre')).toHaveCount(0);
+			expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+			await details.press('Enter');
+		}
+		await expect(details).toHaveAttribute('aria-expanded', 'true');
+		await expect(panel.locator('pre')).toHaveText(args);
+		expect(decisions).toHaveLength(index);
+		await panel.getByRole('button', { name: 'Decline' }).click();
+		await expect(panel).toHaveCount(0);
+		await emit('alpha', resultChunk(id, true));
+	}
+	expect(decisions).toEqual(['REJECTED', 'REJECTED']);
 });

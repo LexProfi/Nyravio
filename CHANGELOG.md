@@ -10,6 +10,11 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Security
 
+- Owners review public snapshot changes before confirming them. Concurrent changes require a new review. Replacing a link keeps its original deadline. Public reads check the original material and page revision. Withdrawal audit events can recover after temporary audit storage failures.
+
+- Initial publication now requires a server-verified preview and explicit confirmation. Public pages use a snapshot revision independent of the capture time. Upgrade the client and server together.
+- Public links now share a fixed snapshot with a seven-day default lifetime. Owners can update the snapshot, extend access, replace a link or revoke it. Upgrading invalidates all previous public links. See [public sharing](docs/SHARING.md) before deploying.
+
 - Shared chat responses omit private document locators and empty intermediate tool messages. Opening a web source panel no longer requests third-party icons.
 
 ### Added
@@ -39,6 +44,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Edit Canvas content as new versions, compare revisions on wide or narrow screens and inspect historical versions. Thread owners can append a revision with `POST /api/artifacts/{artifactId}/versions`.
 
 ### Changed
+
+- Chat asks for one action at a time. External actions show the connection and affected data. Simple inputs appear as labeled values, including lists. Details preserves the original arguments and opens automatically for complex or ambiguous inputs. Each decision defaults to a single use. For personal connections, choosing conversation access also saves a preference to ask once per conversation.
 
 - Automatic chat output can use spare context for longer answers on models with known limits. Registration previews distinguish reserved space from the maximum response. Spreadsheet guidance clarifies assumptions and rounding.
 

@@ -23,6 +23,7 @@
 	let {
 		toolCall,
 		approval = undefined,
+		queueSize = 1,
 		onapprove = undefined,
 		onreject = undefined,
 		oncancelall = undefined,
@@ -31,6 +32,7 @@
 	}: {
 		toolCall: ToolCallInfo;
 		approval?: ApprovalRequest;
+		queueSize?: number;
 		onapprove?: (approvalId: string, trustLevel?: TrustLevel) => void;
 		onreject?: (approvalId: string) => void;
 		oncancelall?: () => void;
@@ -48,7 +50,7 @@
 
 {#if toolCall.status === 'awaiting_approval'}
 	{#if approval && onapprove && onreject && oncancelall}
-		<ToolApprovalPanel {approval} {onapprove} {onreject} {oncancelall} />
+		<ToolApprovalPanel {queueSize} {approval} {onapprove} {onreject} {oncancelall} />
 	{:else}<small>Awaiting approval…</small>{/if}
 {:else if imageResult}
 	<GeneratedImageBlock

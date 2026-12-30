@@ -14,6 +14,9 @@
  */
 import { expect, test } from '@playwright/test';
 
+const example = 'a'.repeat(36);
+const routePath = '/shared/view#' + example;
+
 test.describe('Shared thread (public view)', () => {
 	test.beforeEach(async ({ page }) => {
 		await page.route('**/api/setup/status', (route) =>
@@ -25,26 +28,46 @@ test.describe('Shared thread (public view)', () => {
 		);
 	});
 
-	test('renders shared thread with messages', async ({ page }) => {
-		await page.route('**/api/shared/share-abc', (route) =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({
-					id: 't-shared',
-					title: 'Shared Discussion',
-					shareId: 'share-abc',
-					createdAt: new Date().toISOString(),
-					updatedAt: new Date().toISOString()
-				})
-			})
-		);
+	test('never combines pages from different revisions captured at the same instant', async ({
+		page
+	}) => {
+		await page.route('**/api/shared/view?*', (route) => {
+			const next = new URL(route.request().url()).searchParams.get('page') === '1';
+			if (next) expect(route.request().headers()['x-snapshot-revision']).toBe('first');
+			const updatedAt = '2026-11-01T02:03:04Z';
+			return route.fulfill({
+				json: {
+					thread: { title: 'Pages', updatedAt, snapshotRevision: next ? 'second' : 'first' },
+					more: !next,
+					content: [
+						{
+							role: 'user',
+							content: next ? 'Different edition' : 'First page',
+							createdAt: updatedAt,
+							reactions: []
+						}
+					]
+				}
+			});
+		});
+		await page.goto(routePath);
+		await expect(page.getByText('First page')).toBeVisible();
+		await page.getByRole('button', { name: 'Load more messages' }).click();
+		await expect(page.getByText('Failed to load shared conversation.')).toBeVisible();
+		await expect(page.getByText('Different edition')).toHaveCount(0);
+	});
 
-		await page.route('**/api/shared/share-abc/messages*', (route) =>
-			route.fulfill({
+	test('renders shared thread with messages', async ({ page }) => {
+		await page.route('**/api/shared/view?*', (route) => {
+			expect(route.request().url().includes(example)).toBe(false);
+			expect(route.request().headers()['x-share-key'] === example).toBe(true);
+			expect(route.request().headers().referer).toBeUndefined();
+			return route.fulfill({
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
+					thread: { title: 'Shared Discussion' },
+					more: false,
 					content: [
 						{
 							id: 'm-1',
@@ -68,15 +91,15 @@ test.describe('Shared thread (public view)', () => {
 					totalElements: 2,
 					number: 0
 				})
-			})
-		);
+			});
+		});
 
 		const unsolicited: string[] = [];
 		await page.route('https://**/*', (route) => {
 			unsolicited.push(route.request().url());
 			return route.abort();
 		});
-		await page.goto('/shared/share-abc');
+		await page.goto(routePath);
 
 		await expect(page.getByText('Shared Discussion')).toBeVisible();
 		expect(unsolicited).toEqual([]);
@@ -87,62 +110,54 @@ test.describe('Shared thread (public view)', () => {
 	});
 
 	test('shows shared conversation badge', async ({ page }) => {
-		await page.route('**/api/shared/share-abc', (route) =>
-			route.fulfill({
+		await page.route('**/api/shared/view?*', (route) => {
+			expect(route.request().url().includes(example)).toBe(false);
+			expect(route.request().headers()['x-share-key'] === example).toBe(true);
+			expect(route.request().headers().referer).toBeUndefined();
+			return route.fulfill({
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
-					id: 't-shared',
-					title: 'Shared Chat',
-					shareId: 'share-abc',
-					createdAt: new Date().toISOString(),
-					updatedAt: new Date().toISOString()
+					thread: { title: 'Shared Discussion' },
+					more: false,
+					content: [],
+					totalPages: 0,
+					totalElements: 0,
+					number: 0
 				})
-			})
-		);
+			});
+		});
 
-		await page.route('**/api/shared/share-abc/messages*', (route) =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ content: [], totalPages: 0, totalElements: 0, number: 0 })
-			})
-		);
-
-		await page.goto('/shared/share-abc');
+		await page.goto(routePath);
 		await expect(page.getByText(/shared conversation/i)).toBeVisible();
 	});
 
 	test('shows CTA to start own conversation', async ({ page }) => {
-		await page.route('**/api/shared/share-abc', (route) =>
-			route.fulfill({
+		await page.route('**/api/shared/view?*', (route) => {
+			expect(route.request().url().includes(example)).toBe(false);
+			expect(route.request().headers()['x-share-key'] === example).toBe(true);
+			expect(route.request().headers().referer).toBeUndefined();
+			return route.fulfill({
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
-					id: 't-shared',
-					title: 'Demo',
-					shareId: 'share-abc',
-					createdAt: new Date().toISOString(),
-					updatedAt: new Date().toISOString()
+					thread: { title: 'Shared Discussion' },
+					more: false,
+					content: [],
+					totalPages: 0,
+					totalElements: 0,
+					number: 0
 				})
-			})
-		);
+			});
+		});
 
-		await page.route('**/api/shared/share-abc/messages*', (route) =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ content: [], totalPages: 0, totalElements: 0, number: 0 })
-			})
-		);
-
-		await page.goto('/shared/share-abc');
+		await page.goto(routePath);
 		const cta = page.getByText(/start your own conversation/i);
 		await expect(cta).toBeVisible();
 	});
 
 	test('shows error for invalid share link', async ({ page }) => {
-		await page.route('**/api/shared/invalid-id', (route) =>
+		await page.route('**/api/shared/view?*', (route) =>
 			route.fulfill({
 				status: 404,
 				contentType: 'application/json',
@@ -150,35 +165,31 @@ test.describe('Shared thread (public view)', () => {
 			})
 		);
 
-		await page.goto('/shared/invalid-id');
+		await page.goto(routePath);
 		// Should show an error state — page remains visible (no crash)
-		await expect(page.locator('body')).toBeVisible();
+		await expect(page.getByText(/share link has been revoked/)).toBeVisible();
 	});
 
 	test('shared view is read-only — no composer visible', async ({ page }) => {
-		await page.route('**/api/shared/share-abc', (route) =>
-			route.fulfill({
+		await page.route('**/api/shared/view?*', (route) => {
+			expect(route.request().url().includes(example)).toBe(false);
+			expect(route.request().headers()['x-share-key'] === example).toBe(true);
+			expect(route.request().headers().referer).toBeUndefined();
+			return route.fulfill({
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
-					id: 't-shared',
-					title: 'Read Only',
-					shareId: 'share-abc',
-					createdAt: new Date().toISOString(),
-					updatedAt: new Date().toISOString()
+					thread: { title: 'Shared Discussion' },
+					more: false,
+					content: [],
+					totalPages: 0,
+					totalElements: 0,
+					number: 0
 				})
-			})
-		);
+			});
+		});
 
-		await page.route('**/api/shared/share-abc/messages*', (route) =>
-			route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ content: [], totalPages: 0, totalElements: 0, number: 0 })
-			})
-		);
-
-		await page.goto('/shared/share-abc');
+		await page.goto(routePath);
 
 		// Composer should NOT be present in shared view
 		const composer = page.locator('textarea, [contenteditable="true"]');

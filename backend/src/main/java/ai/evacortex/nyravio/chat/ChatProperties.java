@@ -22,7 +22,7 @@ public record ChatProperties(
         int maxFeedbackCommentLength,
         int maxEditContentLength,
         int maxBatchSize,
-        boolean shareEnabled,
+        @org.springframework.boot.context.properties.bind.DefaultValue("true") boolean shareEnabled,
         int sharedRateLimitMaxRequests,
         int sharedRateLimitWindowSeconds,
         int maxExportMessages

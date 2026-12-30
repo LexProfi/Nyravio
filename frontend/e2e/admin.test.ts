@@ -759,12 +759,12 @@ test.describe('Admin — tab switching stability', () => {
 	test('tenant administrators cannot access context telemetry', async ({ page }) => {
 		await navigateTo(page, '/settings');
 		await page.getByRole('tab', { name: /admin/i }).click();
-		await expect(page.locator('.admin-settings button[aria-expanded]')).toHaveCount(15);
+		await expect(page.locator('.admin-settings button[aria-expanded]')).toHaveCount(16);
 		await expect(page.getByText('Context Engine', { exact: true })).toHaveCount(0);
 	});
 });
 test.describe('System administration', () => {
-	test('all 16 admin section headers have aria-expanded attribute', async ({ page }) => {
+	test('all 17 admin section headers have aria-expanded attribute', async ({ page }) => {
 		await mockAuthenticatedApi(page, false, 'SYSTEM_ADMIN');
 		await mockAdminEndpoints(page);
 		await navigateTo(page, '/settings');
@@ -772,7 +772,8 @@ test.describe('System administration', () => {
 		await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
 
 		const headers = page.locator('.admin-settings button[aria-expanded]');
-		await expect(headers).toHaveCount(16);
+		await expect(headers).toHaveCount(17);
+		await expect(headers.filter({ hasText: 'Public sharing' })).toHaveCount(1);
 		const telemetry = headers.filter({ hasText: 'Context Engine' });
 		await ensureExpanded(telemetry);
 		await expect(telemetry).toHaveAttribute('aria-expanded', 'true');
@@ -1243,4 +1244,36 @@ test('editing a federation provider preserves its inactive role attribute', asyn
 	await page.getByRole('dialog').getByRole('button', { name: 'Save changes' }).click();
 	await expect(page.locator('.provider-card')).toContainText('Office renamed');
 	expect(provider.roleAttribute).toBe('legacy_role');
+});
+
+test('tenant sharing policy validates whole hours and submits the loaded revision', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page, false, 'ADMIN');
+	await mockAdminEndpoints(page);
+	const policy = { shareEnabled: true, operatorEnabled: true, revision: 9, defaultHours: 168 };
+	await page.route('**/api/admin/sharing', (route) => {
+		if (route.request().method() === 'GET') return route.fulfill({ json: policy });
+		expect(route.request().method()).toBe('PUT');
+		expect(route.request().postDataJSON()).toEqual({
+			shareEnabled: false,
+			defaultHours: 48,
+			revision: 9
+		});
+		return route.fulfill({
+			json: { ...policy, revision: 10, defaultHours: 48, shareEnabled: false }
+		});
+	});
+	await goToAdminAndExpand(page, 'Public sharing');
+	const hours = page.getByLabel('Default lifetime (hours)');
+	await expect(hours).toHaveValue('168');
+	const save = page.getByRole('button', { name: 'Save sharing settings' });
+	for (const invalid of ['0', '-1', '0.5', '8761']) {
+		await hours.fill(invalid);
+		await expect(save).toBeDisabled();
+	}
+	await hours.fill('48');
+	await page.getByLabel('Allow public links').uncheck();
+	await save.click();
+	await expect(page.getByText('Sharing settings saved.')).toBeVisible();
 });

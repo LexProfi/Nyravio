@@ -21,27 +21,5 @@ import java.time.Instant;
  * systemPromptOverride and memoryExtractionEnabled to prevent leaking
  * internal configuration through the unauthenticated share endpoint.
  */
-public record SharedThreadResponse(
-        String id,
-        String projectId,
-        String title,
-        boolean pinned,
-        boolean archived,
-        String shareId,
-        Instant shareExpiresAt,
-        Instant createdAt,
-        Instant updatedAt
-) {
-    public static SharedThreadResponse from(ChatThread thread) {
-        return new SharedThreadResponse(
-                thread.getId(),
-                null,
-                SharedMessageResponse.publicText(thread.getTitle()),
-                thread.isPinned(),
-                thread.isArchived(),
-                thread.getShareId(),
-                thread.getShareExpiresAt(),
-                thread.getCreatedAt(),
-                thread.getUpdatedAt());
-    }
+public record SharedThreadResponse(String title, Instant shareExpiresAt, Instant createdAt, Instant updatedAt, String snapshotRevision) {
 }

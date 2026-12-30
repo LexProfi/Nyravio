@@ -424,28 +424,6 @@ public class MessageService {
     }
 
     /**
-     * Lists messages visible in a shared (public) thread view.
-     * Excludes SYSTEM and TOOL messages — only USER and ASSISTANT
-     * roles are appropriate for unauthenticated shared access.
-     * Filtering is done in SQL so pagination metadata is accurate.
-     */
-    @Transactional(readOnly = true)
-    public Page<ChatMessage> listSharedMessagesByThreadId(String threadId,
-                                                           String tenantId,
-                                                           Pageable pageable) {
-        threadService.verifyThreadTenant(threadId, tenantId);
-
-        Pageable capped = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
-        List<MessageRole> publicRoles = List.of(MessageRole.USER, MessageRole.ASSISTANT);
-        boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
-                && pageable.getSort().getOrderFor("createdAt").isDescending();
-        var direction = newestFirst ? org.springframework.data.domain.Sort.Direction.DESC
-                : org.springframework.data.domain.Sort.Direction.ASC;
-        return messageRepository.sharedMessages(threadId, tenantId, publicRoles,
-                PageRequest.of(capped.getPageNumber(), capped.getPageSize(), direction, "createdAt", "id"));
-    }
-
-    /**
      * Switch the active conversation branch to the given sibling message.
      * Truncates the current branch from the branch-point onward,
      * then walks the target's descendant chain and un-truncates it.

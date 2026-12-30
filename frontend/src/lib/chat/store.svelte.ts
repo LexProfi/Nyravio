@@ -13,7 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { SvelteMap } from 'svelte/reactivity';
+import type { Publication, ShareAction, SnapshotReview } from './types.ts';
+import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 import { authService } from '#lib/auth/service.svelte.ts';
 import { api, getApiBaseUrl, getAuthHeaders, getSessionSignal } from '#lib/api/client.ts';
 import { HttpError, RateLimitError, NetworkError } from '#lib/api/types.ts';
@@ -72,8 +73,7 @@ let archivedThreadsPage: number = 0;
 let isLoadingMoreThreads: boolean = $state(false);
 let threadsGeneration = 0;
 let archiveGeneration = 0;
-const shareOperations = new SvelteMap<string, 'create' | 'revoke'>();
-let shareRevision = 0;
+const shareOperations = new SvelteMap<string, ShareAction>();
 // A list fetch may have started before the title event committed.
 const titlesDuringLoad = new SvelteMap<string, string | null>();
 let loadMoreAbortController: AbortController | null = null;
@@ -406,17 +406,12 @@ async function loadThreads(refresh = false): Promise<void> {
 	const guard = authService.createSessionGuard();
 	const gen = ++threadsGeneration;
 	titlesDuringLoad.clear();
-	const revision = shareRevision;
+
 	try {
 		const response = await api.get<PageResponse<ThreadSummary>>(
 			'/api/threads?page=0&size=50&sort=updatedAt,desc'
 		);
 		if (!guard.isValid() || gen !== threadsGeneration) return;
-		if (revision !== shareRevision) {
-			const current = new Map(threads.map((t) => [t.id, t.shareId]));
-			for (const item of response.content)
-				if (current.has(item.id)) item.shareId = current.get(item.id);
-		}
 		for (const item of response.content) {
 			mergeReceipt(item.id, item);
 			const title = titlesDuringLoad.get(item.id);
@@ -1474,26 +1469,66 @@ async function exportThread(threadId: string): Promise<void> {
 	URL.revokeObjectURL(objectUrl);
 }
 
-async function updateSharing(threadId: string, operation: 'create' | 'revoke') {
-	const thread = threads.find((t) => t.id === threadId);
-	if (!thread || shareOperations.has(threadId)) throw new Error('Cannot update sharing');
-	if (operation === 'create' && thread.shareId) return thread.shareId;
-	if (operation === 'revoke' && !thread.shareId) return null;
-
+async function reviewSharing(
+	threadId: string,
+	state: Publication,
+	includeCanvas: boolean,
+	operation: 'create' | 'update',
+	hours?: number
+) {
+	if ((operation === 'update' && !state.publicationId) || !threads.some((t) => t.id === threadId))
+		throw new Error('Unavailable publication');
 	const guard = authService.createSessionGuard();
-	const url = `/api/threads/${threadId}/share`;
+	const params = new SvelteURLSearchParams({
+		revision: String(state.policy.revision),
+		includeCanvas: String(includeCanvas)
+	});
+	if (operation === 'update' && state.publicationId)
+		params.set('publicationId', state.publicationId);
+	if (operation === 'create' && hours !== undefined) params.set('expiresInHours', String(hours));
+	const result = await api.post<SnapshotReview>(
+		'/api/threads/' + threadId + '/share/review?' + params
+	);
+	if (!guard.isValid() || !result.confirmation) throw new Error('Review unavailable');
+	return result;
+}
+
+async function updateSharing(
+	threadId: string,
+	operation: ShareAction,
+	hours?: number,
+	state?: Publication,
+	includeCanvas = false,
+	confirmation?: string
+) {
+	if (!threads.some((t) => t.id === threadId) || shareOperations.has(threadId))
+		throw new Error('Cannot update sharing');
+	const guard = authService.createSessionGuard();
+	const route = '/api/threads/' + threadId + '/share';
 	shareOperations.set(threadId, operation);
 	try {
-		let shareId: string | null = null;
-		if (operation === 'create') {
-			const result = await api.post<{ shareId: string }>(url);
-			if (!result.shareId) throw new Error('Missing share link');
-			shareId = result.shareId;
-		} else await api.delete(url);
-		if (!guard.isValid()) throw new Error('Session changed');
-		shareRevision++;
-		threads = threads.map((t) => (t.id === threadId ? { ...t, shareId } : t));
-		return shareId;
+		if (operation === 'revoke') {
+			await api.delete(route);
+			return null;
+		}
+		const params = new SvelteURLSearchParams({ action: operation.toUpperCase() });
+		if (includeCanvas && (operation === 'create' || operation === 'update'))
+			params.set('includeCanvas', 'true');
+		if ((operation === 'create' || operation === 'renew') && hours !== undefined)
+			params.set('expiresInHours', String(hours));
+		if (state) params.set('revision', String(state.policy.revision));
+		if (operation !== 'create' && state?.publicationId)
+			params.set('publicationId', state.publicationId);
+		const publishing = operation === 'create' || operation === 'update';
+		if (publishing && !confirmation) throw new Error('Review required');
+		const result = await api.post<Publication>(
+			route + '?' + params,
+			undefined,
+			false,
+			publishing ? { 'X-Snapshot-Review': confirmation! } : undefined
+		);
+		if (!guard.isValid() || !result.shareId) throw new Error('Missing share link');
+		return result;
 	} finally {
 		if (guard.isValid()) shareOperations.delete(threadId);
 	}
@@ -2130,8 +2165,9 @@ export const chatStore = {
 	deleteThread,
 	exportThread,
 	shareOperation: (id: string) => shareOperations.get(id),
-	shareThread: (id: string) => updateSharing(id, 'create'),
-	revokeShare: (id: string) => updateSharing(id, 'revoke'),
+	reviewSharing,
+	updateSharing,
+
 	loadArchivedThreads,
 	loadMoreArchivedThreads,
 	unarchiveThread,

@@ -33,7 +33,7 @@ class ProjectDeletionCleanupTest {
         var vectors = mock(MemoryFactVectorRepository.class);
         var project = new Project("tenant", "owner", "Project", null);
 
-        new ProjectDeletionCleanup(threads, corpora, facts, vectors).release(project);
+        new ProjectDeletionCleanup(threads, corpora, facts, vectors, mock(ai.evacortex.nyravio.chat.SharingService.class)).release(project);
 
         var order = inOrder(threads, corpora, facts, vectors);
         order.verify(threads).clearProjectId(project.getId(), "tenant");

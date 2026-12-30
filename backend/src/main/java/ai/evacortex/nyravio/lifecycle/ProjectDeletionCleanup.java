@@ -27,12 +27,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class ProjectDeletionCleanup implements ProjectReferenceCleanup {
     private final ThreadRepository threads;
+    private final ai.evacortex.nyravio.chat.SharingService sharing;
     private final CorpusRepository corpora;
     private final UserFactRepository facts;
     private final MemoryFactVectorRepository vectors;
 
     ProjectDeletionCleanup(ThreadRepository threads, CorpusRepository corpora,
-                           UserFactRepository facts, MemoryFactVectorRepository vectors) {
+                           UserFactRepository facts, MemoryFactVectorRepository vectors,
+                           ai.evacortex.nyravio.chat.SharingService sharing) {
+        this.sharing = sharing;
         this.threads = threads;
         this.corpora = corpora;
         this.facts = facts;
@@ -41,9 +44,16 @@ class ProjectDeletionCleanup implements ProjectReferenceCleanup {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
+    public void memberRemoved(Project project, String userId, String actorId) {
+        sharing.terminate(project.getTenantId(), userId, project.getId(), actorId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void release(Project project) {
         String id = project.getId();
         String tenant = project.getTenantId();
+        sharing.terminate(tenant, null, id, null);
         threads.clearProjectId(id, tenant);
         corpora.reclaimProjectCorpora(id, tenant);
         facts.forgetByProjectId(id, tenant);

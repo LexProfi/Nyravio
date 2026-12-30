@@ -32,7 +32,8 @@ import java.util.UUID;
 @Table(name = "users", uniqueConstraints = {
         @UniqueConstraint(name = "uq_users_tenant_email", columnNames = {"tenant_id", "email"})
 })
-public class User {
+public class User extends org.springframework.data.domain.AbstractAggregateRoot<User> {
+    public record Disabled(String tenant, String owner) {}
 
     @Id
     @Column(nullable = false, length = 255)
@@ -137,7 +138,10 @@ public class User {
     public void setRole(Role role) { this.role = role; }
 
     public boolean isEnabled() { return enabled; }
-    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public void setEnabled(boolean enabled) {
+        if (this.enabled && !enabled) registerEvent(new Disabled(tenantId, id));
+        this.enabled = enabled;
+    }
 
     public String getApiKeyHash() { return apiKeyHash; }
     public void setApiKeyHash(String apiKeyHash) { this.apiKeyHash = apiKeyHash; }

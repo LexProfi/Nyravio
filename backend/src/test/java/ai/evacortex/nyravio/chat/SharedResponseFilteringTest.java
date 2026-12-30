@@ -18,7 +18,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.lang.reflect.RecordComponent;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -33,10 +32,10 @@ class SharedResponseFilteringTest {
     void projectsLegacyDocumentLinksWithoutChangingTheOwnerCopy() {
         var message = new ChatMessage();
         String path = "/api/corpora/citations/privateLocator.signature";
-        String original = "Plan [Document source](" + path + ") and " + path + " costs 18.";
+        String original = "Plan [Document source](" + path + ") and " + path + " costs 18. %2Fapi%2Fthreads%2Ft%2Fmessages%2Fm%2Fcontext";
         message.setContent(original);
-        assertThat(SharedMessageResponse.from(message, List.of(), List.of()).content())
-                .contains("Plan", "costs 18").doesNotContain("privateLocator", "citations/");
+        assertThat(SharedMessageResponse.publicText(message.getContent()))
+                .contains("Plan", "costs 18").doesNotContain("privateLocator", "citations/", "threads%2F");
         assertThat(message.getContent()).isEqualTo(original);
     }
 
@@ -64,7 +63,7 @@ class SharedResponseFilteringTest {
     void sharedThreadResponseRetainsPublicFields() {
         Set<String> fieldNames = recordFieldNames(SharedThreadResponse.class);
 
-        assertThat(fieldNames).contains("id", "title", "shareId", "createdAt", "updatedAt");
+        assertThat(fieldNames).contains("title", "createdAt", "updatedAt").doesNotContain("id", "shareId", "projectId");
     }
 
     @Test
@@ -83,7 +82,7 @@ class SharedResponseFilteringTest {
         Set<String> fieldNames = recordFieldNames(SharedMessageResponse.class);
 
         assertThat(fieldNames).contains(
-                "id", "threadId", "role", "content", "createdAt", "reactions");
+                "role", "content", "createdAt", "reactions").doesNotContain("id", "threadId", "attachments", "parentMessageId");
     }
 
     @Test

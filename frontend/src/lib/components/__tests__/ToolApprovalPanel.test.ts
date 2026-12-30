@@ -50,105 +50,191 @@ function renderPanel(approval: ApprovalRequest = makeApproval()) {
 	return { ...result, onapprove, onreject, oncancelall };
 }
 
+const button = (name: string) => screen.getByRole('button', { name });
+const click = (name: string) => fireEvent.click(button(name));
 describe('ToolApprovalPanel', () => {
-	it('renders approval required header', () => {
-		renderPanel();
-		expect(screen.getByText('Approval required')).toBeTruthy();
+	it('identifies a personal service and recipients without raw parameters', async () => {
+		const request = makeApproval({
+			arguments:
+				'{"to":"alex@example.com","subject":"Aurora","bcc":"archive@example.com","body":"Draft"}'
+		});
+		renderPanel(request);
+		expect(screen.getByRole('region', { name: 'Send an email?' }).textContent).toContain(
+			'Personal service'
+		);
+		for (const value of [
+			'Gmail',
+			'alex@example.com',
+			'Aurora',
+			'Bcc',
+			'archive@example.com',
+			'Draft'
+		])
+			expect(screen.getByText(value)).toBeTruthy();
+		expect(screen.queryByText(request.toolName)).toBeNull();
+		await click('Details');
+		for (const value of [request.toolName, request.toolDescription!, request.arguments])
+			expect(screen.getByText(value)).toBeTruthy();
+		await click('Details');
+		expect(screen.queryByText(request.arguments)).toBeNull();
 	});
-
-	it('renders personal tool badge when isPersonal is true', () => {
-		renderPanel(makeApproval({ isPersonal: true }));
-		expect(screen.getByText('Personal tool')).toBeTruthy();
+	it.each([
+		['search_conversations', 'query', 'Search previous conversations?'],
+		['read_document', 'path', 'Read a document?'],
+		['read_conversation', 'title', 'Read a conversation?'],
+		['delete_file', 'path', 'Delete this file?']
+	])('shows resource and source for %s', (name, key, title) => {
+		renderPanel(
+			makeApproval({
+				toolName: 'Archive::' + name,
+				serverName: 'Archive',
+				arguments: JSON.stringify({ [key]: 'Aurora' }),
+				isPersonal: false
+			})
+		);
+		const region = screen.getByRole('region', { name: title });
+		expect(region.textContent).toContain('External service');
+		expect(region.textContent).toContain('Aurora');
+		expect(screen.queryByRole('button', { name: 'Permission duration' })).toBeNull();
 	});
-
-	it('does not render personal badge when isPersonal is false', () => {
-		renderPanel(makeApproval({ isPersonal: false }));
-		expect(screen.queryByText('Personal tool')).toBeNull();
+	it.each([
+		'{"to":"a","to":"b"}',
+		'{"record_id":"a","recordId":"b"}',
+		'{"priority":9007199254740993}',
+		'{"priority":9007199254740992}',
+		'{"rate":0.123456789012345678901}',
+		'{"count":1.00}',
+		'{"offset":-0}',
+		'{"a":1,"\\u0061":2}',
+		'{"user":{"email":"alex@example.com"}}',
+		'{"a":[1,["two"]]}',
+		'{"a":null}',
+		'{"a b":"x"}',
+		'{"a":1e300}',
+		'{"to":"a\\u202eb"}',
+		'not JSON',
+		'{"to":"' + 'a'.repeat(500) + '","extra":{}}'
+	])('keeps unsupported inputs visible %#', (args) => {
+		renderPanel(makeApproval({ arguments: args }));
+		expect(screen.getByText(args)).toBeTruthy();
+		expect(button('Details').getAttribute('aria-expanded')).toBe('true');
 	});
-
-	it('displays tool name without personal:: prefix', () => {
-		renderPanel(makeApproval({ toolName: 'personal::Gmail::send_email' }));
-		expect(screen.getByText('send_email')).toBeTruthy();
+	it.each(['search_conversations', 'Other::send_email', 'personal::Other::send_email'])(
+		'does not promote %s to a trusted action',
+		(toolName) => {
+			renderPanel(makeApproval({ toolName, toolDescription: '<img src=x>' }));
+			expect(screen.getByText('Allow an external action?')).toBeTruthy();
+			expect(screen.getByText(toolName)).toBeTruthy();
+			expect(screen.getByText('<img src=x>')).toBeTruthy();
+			expect(document.querySelector('img')).toBeNull();
+		}
+	);
+	it('shows the requested local action, safe labels and every typed value before consent', async () => {
+		const args =
+			' { "eventTitle": "Aurora", "start_date": "2026-12-31", "duration": 30, "notify": false, "guests": ["alex@example.com","alex@example.com",0,true,"001","true","",1.5], "notes": [] } ';
+		const request = makeApproval({
+			toolName: 'personal::Calendar_2::event.create',
+			serverName: 'Calendar_2',
+			arguments: args,
+			toolDescription: '<img src=x>'
+		});
+		const { container, onapprove } = renderPanel(request);
+		expect(button('Details').getAttribute('aria-expanded')).toBe('false');
+		expect(screen.getByText('Calendar_2')).toBeTruthy();
+		expect(screen.getByText('event.create')).toBeTruthy();
+		expect(screen.queryByText('<img src=x>')).toBeNull();
+		expect(screen.getAllByRole('term').map((el) => el.textContent)).toEqual([
+			'Event Title',
+			'Start date',
+			'Duration',
+			'Notify',
+			'Guests',
+			'Notes'
+		]);
+		expect(screen.getByText('Start date').title).toBe('start_date');
+		expect(
+			screen
+				.getAllByRole('definition')
+				.map((el) => el.textContent)
+				.slice(0, 4)
+		).toEqual(['Aurora', '2026-12-31', '30', 'false']);
+		expect(screen.getAllByRole('listitem').map((el) => el.textContent)).toEqual([
+			'alex@example.com',
+			'alex@example.com',
+			'0',
+			'true',
+			'"001"',
+			'"true"',
+			'""',
+			'1.5'
+		]);
+		expect(screen.getByText('[]')).toBeTruthy();
+		await click('Details');
+		expect(container.querySelector('pre')?.textContent).toBe(args);
+		expect(screen.getByText(request.toolName)).toBeTruthy();
+		expect(screen.getByText('<img src=x>')).toBeTruthy();
+		expect(container.querySelector('img')).toBeNull();
+		expect(onapprove).not.toHaveBeenCalled();
 	});
-
-	it('displays server name', () => {
-		renderPanel(makeApproval({ serverName: 'Gmail' }));
-		expect(screen.getByText('Gmail')).toBeTruthy();
+	it.each(['{"to":["a"]}', '{"to":"a","extra":true}', '{}'])(
+		'keeps simple inputs compact without guessing what they do %s',
+		async (args) => {
+			const { container } = renderPanel(makeApproval({ arguments: args }));
+			expect(screen.getByText('Allow an external action?')).toBeTruthy();
+			expect(screen.getByText('send_email')).toBeTruthy();
+			expect(container.querySelector('pre')).toBeNull();
+			await click('Details');
+			expect(container.querySelector('pre')?.textContent).toBe(args);
+		}
+	);
+	it('requires an explicit decision even after choosing a permission', async () => {
+		const { onapprove, rerender } = renderPanel();
+		await click('Permission duration');
+		const group = screen.getByRole('radiogroup', { name: 'Trust level' });
+		expect(group.querySelectorAll('input')).toHaveLength(3);
+		expect((screen.getByLabelText('Allow once') as HTMLInputElement).checked).toBe(true);
+		const radio = screen.getByLabelText('Always allow');
+		await fireEvent.click(radio);
+		await fireEvent.keyDown(radio, { key: 'Enter', ctrlKey: true });
+		expect(onapprove).not.toHaveBeenCalled();
+		await fireEvent.keyDown(radio, { key: 'Escape' });
+		expect(document.activeElement).toBe(button('Permission duration'));
+		await click('Details');
+		await rerender({ approval: makeApproval({ approvalId: 'other' }) });
+		expect(button('Details').getAttribute('aria-expanded')).toBe('false');
+		await click('Allow once');
+		expect(onapprove).toHaveBeenCalledWith('other', undefined);
 	});
-
-	it('displays tool description', () => {
-		renderPanel(makeApproval({ toolDescription: 'Send an email via Gmail' }));
-		expect(screen.getByText('Send an email via Gmail')).toBeTruthy();
-	});
-
-	it('displays formatted JSON arguments', () => {
-		renderPanel(makeApproval({ arguments: '{"key":"value"}' }));
-		expect(screen.getByText(/"key": "value"/)).toBeTruthy();
-	});
-
-	it('calls onapprove with approvalId on Approve click', async () => {
+	it.each([
+		['Allow for this conversation', 'SESSION'],
+		['Always allow', 'ALWAYS']
+	])('passes %s only on confirmation', async (label, grant) => {
 		const { onapprove } = renderPanel();
-		await fireEvent.click(screen.getByText('Approve'));
-		expect(onapprove).toHaveBeenCalledWith('apr-001', undefined);
+		await click('Permission duration');
+		await fireEvent.click(screen.getByLabelText(label));
+		expect(onapprove).not.toHaveBeenCalled();
+		await click(label);
+		expect(onapprove).toHaveBeenCalledWith('apr-001', grant);
 	});
-
-	it('calls onapprove with SESSION trust when selected', async () => {
-		const { onapprove } = renderPanel();
-		const sessionRadio = screen.getByLabelText('This conversation');
-		await fireEvent.click(sessionRadio);
-		await fireEvent.click(screen.getByText('Approve'));
-		expect(onapprove).toHaveBeenCalledWith('apr-001', 'SESSION');
+	it('prevents duplicate decisions while waiting', async () => {
+		const { onapprove, onreject, oncancelall } = renderPanel(makeApproval({ submitting: true }));
+		await click('Details');
+		await click('Sending…');
+		await click('Decline');
+		await click('Cancel all');
+		for (const callback of [onapprove, onreject, oncancelall])
+			expect(callback).not.toHaveBeenCalled();
 	});
-
-	it('calls onapprove with ALWAYS trust when selected', async () => {
-		const { onapprove } = renderPanel();
-		const alwaysRadio = screen.getByLabelText('Always allow');
-		await fireEvent.click(alwaysRadio);
-		await fireEvent.click(screen.getByText('Approve'));
-		expect(onapprove).toHaveBeenCalledWith('apr-001', 'ALWAYS');
-	});
-
-	it('calls onreject on Reject click', async () => {
-		const { onreject } = renderPanel();
-		await fireEvent.click(screen.getByText('Reject'));
+	it('shows failure and supports declining', async () => {
+		const { onreject } = renderPanel(makeApproval({ decisionError: 'Decision not confirmed.' }));
+		expect(screen.getByRole('alert').textContent).toContain('Decision not confirmed.');
+		await click('Decline');
 		expect(onreject).toHaveBeenCalledWith('apr-001');
 	});
-
-	it('calls oncancelall on Cancel all click', async () => {
+	it('supports cancellation', async () => {
 		const { oncancelall } = renderPanel();
-		await fireEvent.click(screen.getByText('Cancel all'));
+		await click('Details');
+		await click('Cancel all');
 		expect(oncancelall).toHaveBeenCalledOnce();
-	});
-
-	it('renders all three trust level options', () => {
-		renderPanel();
-		expect(screen.getByLabelText('This time only')).toBeTruthy();
-		expect(screen.getByLabelText('This conversation')).toBeTruthy();
-		expect(screen.getByLabelText('Always allow')).toBeTruthy();
-	});
-
-	it('defaults to "This time only" trust', () => {
-		renderPanel();
-		const radio = screen.getByLabelText('This time only') as HTMLInputElement;
-		expect(radio.checked).toBe(true);
-	});
-
-	it('has accessible region role', () => {
-		const { container } = renderPanel(makeApproval({ toolName: 'personal::Gmail::send_email' }));
-		const region = container.querySelector('[role="region"]');
-		expect(region).toBeTruthy();
-		expect(region?.getAttribute('aria-label')).toContain('send_email');
-	});
-
-	it('has accessible radiogroup for trust selector', () => {
-		const { container } = renderPanel();
-		const group = container.querySelector('[role="radiogroup"]');
-		expect(group).toBeTruthy();
-		expect(group?.getAttribute('aria-label')).toBe('Trust level');
-	});
-
-	it('renders tool name as-is when not prefixed with personal::', () => {
-		renderPanel(makeApproval({ toolName: 'admin_tool' }));
-		expect(screen.getByText('admin_tool')).toBeTruthy();
 	});
 });

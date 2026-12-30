@@ -433,4 +433,50 @@ class FlywayMigrationPostgresTest extends PostgresIntegrationTestBase {
                 .as("Column '%s.%s.%s' should exist", schema, table, column)
                 .isEqualTo(1);
     }
+    @Test
+    void upgradingRevokesUnknownHistoricalCredentialsButPreservesTranscriptsAndAudit() {
+        String schema = "sharing_" + UUID.randomUUID().toString().replace("-", "");
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        try {
+            Flyway.configure().dataSource(dataSource).defaultSchema(schema).schemas(schema).target("100").load().migrate();
+            jdbc.execute("insert into " + schema + ".tenants(id,display_name) values('site','Example')");
+            jdbc.execute("insert into " + schema + ".users(id,tenant_id,email,display_name,password_hash,created_at,updated_at)"
+                    + " values('person','site','test@example.test','Test','unused',now(),now())");
+            jdbc.execute("insert into " + schema + ".chat_threads(id,tenant_id,owner_id,share_id,created_at,updated_at)"
+                    + " values('chat','site','person','invalid-historical-example',now(),now())");
+            jdbc.execute("insert into " + schema + ".chat_messages(id,thread_id,tenant_id,role,content,created_at)"
+                    + " values('message','chat','site','USER','Preserved',now())");
+            jdbc.execute("insert into " + schema + ".audit_log(id,tenant_id,action,resource_type,details)"
+                    + " values(gen_random_uuid(),'site','THREAD_SHARED','THREAD','unchanged')");
+            jdbc.execute("insert into " + schema + ".chat_threads(id,tenant_id,owner_id,share_id,share_expires_at,created_at,updated_at)"
+                    + " values('finite','site','person','finite-example',now()+interval '1 day',now(),now()),"
+                    + " ('expired','site','person','expired-example',now()-interval '1 day',now(),now()),"
+                    + " ('revoked','site','person',null,null,now(),now())");
+            jdbc.execute("create table " + schema + ".pre_upgrade as select * from " + schema + ".chat_threads");
+            // Simulate an interrupted migration inside a PostgreSQL transaction.
+            try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+                connection.setAutoCommit(false);
+                statement.executeUpdate("update " + schema + ".chat_threads set share_id=null");
+                connection.rollback();
+            } catch (java.sql.SQLException ex) {
+                throw new AssertionError(ex);
+            }
+            assertThat(jdbc.queryForObject("select count(*) from " + schema
+                    + ".chat_threads where share_id is not null", Integer.class)).isEqualTo(3);
+            var flyway = Flyway.configure().dataSource(dataSource).defaultSchema(schema).schemas(schema).load();
+            flyway.migrate();
+            assertThat(flyway.migrate().migrationsExecuted).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from " + schema + ".chat_threads where share_id is null"
+                    + " and publication_id is null and share_ciphertext is null", Integer.class)).isEqualTo(4);
+            // The isolated pre-upgrade copy stays offline until all historical authority has been cleared.
+            jdbc.update("update " + schema + ".pre_upgrade set share_id=null,share_expires_at=null");
+            assertThat(jdbc.queryForObject("select count(*) from " + schema
+                    + ".pre_upgrade where share_id is null and share_expires_at is null", Integer.class)).isEqualTo(4);
+            assertThat(jdbc.queryForObject("select content from " + schema + ".chat_messages", String.class)).isEqualTo("Preserved");
+            assertThat(jdbc.queryForObject("select details from " + schema + ".audit_log", String.class)).isEqualTo("unchanged");
+        } finally {
+            jdbc.execute("drop schema if exists " + schema + " cascade");
+        }
+    }
+
 }

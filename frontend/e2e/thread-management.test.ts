@@ -305,13 +305,53 @@ test('share link is current in the open dialog and survives reopening', async ({
 	await mockThreadList(page);
 	let createCount = 0;
 	let failRevoke = true;
-	await page.route('**/api/threads/t-1/share', (route) => {
+	const confirmation = 'a'.repeat(64);
+	let stale = true;
+
+	let published = false;
+	const current = () => ({
+		policy: { defaultHours: 168, shareEnabled: true, operatorEnabled: true, revision: 0 },
+		status: published ? 'active' : 'none',
+		publicationId: published ? 'public' : null,
+		shareId: published ? 'published' : null,
+		serverTime: new Date().toISOString(),
+		expiresAt: new Date(Date.now() + 3600_000).toISOString()
+	});
+	await page.route(/\/api\/threads\/t-1\/share(?:\/review)?(?:\?.*)?$/, (route) => {
+		if (route.request().url().includes('/share/review?'))
+			return route.fulfill({
+				json: {
+					title: 'First conversation',
+					previousTitle: 'Old title',
+					confirmation,
+					changes: [
+						{
+							status: 'Changed',
+							before: { role: 'assistant', content: 'Old', reactions: [] },
+							after: {
+								role: 'assistant',
+								content: 'Proposed text',
+								reactions: [],
+								canvases: [{ title: 'Report', version: 2, content: '<script>private</script>' }]
+							}
+						}
+					]
+				}
+			});
+		if (route.request().url().includes('action=CREATE'))
+			expect(route.request().headers()['x-snapshot-review']).toBe(confirmation);
+		if (route.request().url().includes('action=UPDATE')) {
+			expect(route.request().headers()['x-snapshot-review']).toBe(confirmation);
+			if (stale) return route.fulfill({ status: 409, json: {} });
+		}
+		if (route.request().method() === 'GET') return route.fulfill({ json: current() });
 		if (route.request().method() === 'DELETE') {
 			if (failRevoke) return route.fulfill({ status: 409, json: { message: 'Conflict' } });
 			return route.fulfill({ status: 204 });
 		}
 		createCount++;
-		return route.fulfill({ json: { shareId: 'published' } });
+		published = true;
+		return route.fulfill({ json: current() });
 	});
 	await page.goto('/');
 	const open = async () => {
@@ -320,13 +360,41 @@ test('share link is current in the open dialog and survives reopening', async ({
 		await page.getByText('Share', { exact: true }).click();
 	};
 	await open();
-	await page.getByText('Create share link').click();
+	await page.getByText('Review publication').click();
+	await expect(page.getByRole('region', { name: 'Proposed public content' })).toContainText(
+		'Proposed text'
+	);
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(page.getByLabel('Share URL')).toHaveCount(0);
+	await page.getByText('Review publication').click();
+	await page.getByRole('button', { name: 'Confirm publication' }).click();
 	const url = page.getByLabel('Share URL');
-	await expect(url).toHaveValue(/\/shared\/published$/);
+	await expect(url).toHaveValue(/\/shared\/view#published$/);
 	await page.getByText('Done', { exact: true }).click();
 	await open();
 	await expect(url).toBeVisible();
 	expect(createCount).toBe(1);
+	await page.getByLabel('Include Canvas source as read-only text').check();
+	const preview = page.getByRole('button', { name: 'Update snapshot' });
+	await preview.click();
+	await expect(page.getByText('Proposed text')).toBeVisible();
+	await expect(page.getByText('<script>private</script>')).toBeVisible();
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(url).toBeVisible();
+	expect(createCount).toBe(1);
+	await preview.click();
+	const confirm = page.getByRole('button', { name: 'Confirm update' });
+	await confirm.click();
+	await expect(page.getByText(/Update not confirmed/)).toBeVisible();
+	const canvas = page.getByLabel('Include Canvas source as read-only text');
+	await expect(canvas).toBeEnabled();
+	await expect(canvas).not.toBeChecked();
+	stale = false;
+	await canvas.check();
+	const update = page.waitForRequest((r) => r.url().includes('action=UPDATE'));
+	await page.getByRole('button', { name: 'Update snapshot' }).click();
+	await confirm.click();
+	expect(new URL((await update).url()).searchParams.get('includeCanvas')).toBe('true');
 	await page.getByText('Revoke link').click();
 	await expect(page.getByText('Failed to revoke share link')).toBeVisible();
 	await expect(url).toBeVisible();
