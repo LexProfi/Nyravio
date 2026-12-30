@@ -10,6 +10,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Security
 
+- Recheck recorded document dependencies in conversation history and Canvas before sending context to a model. Collection owners can withdraw permissions while a project is archived. Users can find archived projects, review pending deletions as administrators and forget their own inaccessible project memories.
+
 - [Project permissions](docs/PROJECTS.md) now check current membership for private conversations and bound sources. Personal collections require separate consent for project use. Owners request permanent deletion for administrator confirmation. Upgrade the server and client together.
 
 - Owners review public snapshot changes before confirming them. Concurrent changes require a new review. Replacing a link keeps its original deadline. Public reads check the original material and page revision. Withdrawal audit events can recover after temporary audit storage failures.

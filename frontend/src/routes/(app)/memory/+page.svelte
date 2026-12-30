@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import AccessList from '#lib/components/AccessList.svelte';
 	import { observeMemory } from '#lib/memory/outcome.ts';
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -312,6 +313,7 @@
 		</div>
 	</div>
 
+	<AccessList />
 	{#if memoryStore.stats}
 		<div class="memory-stats">
 			<div class="memory-usage">
@@ -865,6 +867,17 @@
 		display: flex;
 		gap: var(--space-1_5);
 		flex-shrink: 0;
+	}
+
+	@media (max-width: 600px) {
+		.memory-header,
+		.memory-header-actions {
+			flex-wrap: wrap;
+		}
+
+		.memory-header-actions {
+			flex: 1 1 100%;
+		}
 	}
 
 	/* Stats */

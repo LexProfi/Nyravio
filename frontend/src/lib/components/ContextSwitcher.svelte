@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
@@ -44,7 +45,7 @@
 
 	const activeProjects = $derived(projectStore.projects.filter((p) => !p.archived));
 
-	const itemCount = $derived(activeProjects.length + 2);
+	const itemCount = $derived(activeProjects.length + 3);
 
 	function toggle() {
 		isOpen = !isOpen;
@@ -133,6 +134,9 @@
 		} else if (index <= activeProjects.length) {
 			const project = activeProjects[index - 1];
 			selectProject(project);
+		} else if (index === itemCount - 2) {
+			close();
+			goto('/projects');
 		} else {
 			handleNewProject();
 		}
@@ -271,6 +275,13 @@
 			{/if}
 
 			<div class="dropdown-divider" role="separator"></div>
+			<button
+				class="dropdown-action"
+				class:focused={focusedIndex === itemCount - 2}
+				tabindex="-1"
+				onclick={() => activateItem(itemCount - 2)}
+				onmouseenter={() => (focusedIndex = itemCount - 2)}>Browse projects</button
+			>
 			<button
 				class="dropdown-action"
 				class:focused={focusedIndex === itemCount - 1}

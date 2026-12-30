@@ -618,7 +618,10 @@
 									variant="secondary"
 									size="sm"
 									disabled={working}
-									onclick={() => lifecycle('restore')}>Restore project</Button
+									onclick={() => lifecycle('restore')}
+									>{project.deletionRequested
+										? 'Restore and cancel deletion'
+										: 'Restore project'}</Button
 								>{/if}
 							{#if !project.deletionRequested}<div class="danger-action">
 									<span class="danger-desc"
