@@ -57,8 +57,12 @@ public interface LlmAdapter {
 
     /** Only the outer provider call has an index. Missing measurements still close that call. */
     static Flux<StreamEvent> normalizeCall(Flux<StreamEvent> source, int index) {
-        return normalizeTurn(source.contextWrite(context -> context.hasKey(StreamEvent.UsageProgress.class)
-                ? context.put(StreamEvent.UsageProgress.class, index) : context),
+        return normalizeTurn(source.contextWrite(context -> {
+            if (!context.hasKey(StreamEvent.UsageProgress.class)) return context;
+            ResponseAccumulator live = context.getOrDefault(ResponseAccumulator.class, null);
+            if (live != null) live.beginCall(index);
+            return context.put(StreamEvent.UsageProgress.class, index);
+        }),
                 java.util.function.UnaryOperator.identity(), index);
     }
 
@@ -71,6 +75,7 @@ public interface LlmAdapter {
                 StreamEvent.UsageReport usage;
                 boolean invalid;
                 boolean forwardedProgress;
+                long lastEmission;
 
                 Integer maximum(Integer previous, Integer next) {
                     if (previous == null) return next;
@@ -100,11 +105,18 @@ public interface LlmAdapter {
                 if (event instanceof StreamEvent.UsageReport usage) {
                     var prior = turn.usage;
                     turn.usage(usage);
-                    // Some providers send cumulative counts with every token. Checkpoint only
-                    // newly measured dimensions (at most five events), then the final report.
-                    if (index == null && active >= 0 && !turn.forwardedProgress && !turn.invalid && turn.finish == null
-                            && gainsMeasurement(prior, turn.usage)) {
-                        sink.next(new StreamEvent.UsageProgress(totals.apply(turn.usage).forCall(active)));
+                    if (index == null && active >= 0 && !turn.forwardedProgress && !turn.invalid
+                            && !turn.usage.equals(prior)) {
+                        var report = totals.apply(turn.usage).forCall(active);
+                        ResponseAccumulator live = context.getOrDefault(ResponseAccumulator.class, null);
+                        if (live != null) live.measure(report);
+                        // Keep every measurement locally, but throttle cumulative updates to the UI.
+                        boolean gained = gainsMeasurement(prior, turn.usage);
+                        long now = System.nanoTime();
+                        if (turn.finish == null && (gained || now - turn.lastEmission >= 1_000_000_000L)) {
+                            turn.lastEmission = now;
+                            sink.next(new StreamEvent.UsageProgress(report, gained));
+                        }
                     }
                 } else if (event instanceof StreamEvent.UsageProgress) {
                     turn.forwardedProgress = true;

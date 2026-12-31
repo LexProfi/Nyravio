@@ -69,6 +69,7 @@ export function restoreUsage(value: unknown): UsageInfo | undefined {
 		totals?: UsageCounters;
 		missing?: string[];
 		interrupted?: boolean;
+		lastInputConfirmed?: boolean;
 		callIndex?: number;
 		modelId?: string;
 		window?: number;
@@ -87,7 +88,9 @@ export function restoreUsage(value: unknown): UsageInfo | undefined {
 		}
 		if (count != null) {
 			if (!Number.isSafeInteger(count) || count < 0 || sum == null || sum < count) return;
-			if (!raw.interrupted) last[key] = count;
+			// Older interrupted snapshots can describe an earlier tool round.
+			if (!raw.interrupted || (key === 'promptTokens' && raw.lastInputConfirmed === true))
+				last[key] = count;
 		}
 		if (raw.interrupted || count == null || raw.missing.includes(names[i])) partial[key] = true;
 	}

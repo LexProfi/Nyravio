@@ -36,6 +36,13 @@ public interface ChatTurnRequestRepository extends JpaRepository<ChatTurnRequest
             """)
     int retainProvenance(String id, String tenant, String owner, String metadata);
 
+    @org.springframework.data.jpa.repository.Query(value = """
+            SELECT partial_provenance FROM chat_turn_requests
+            WHERE id = :id AND tenant_id = :tenant AND owner_id = :owner AND status = 'IN_PROGRESS'
+              AND partial_key IS NOT NULL AND kept_message_id IS NULL FOR UPDATE
+            """, nativeQuery = true)
+    String lockPartialCheckpoint(String id, String tenant, String owner);
+
     interface RecordedAction {
         String getCallId();
         String getOperation();

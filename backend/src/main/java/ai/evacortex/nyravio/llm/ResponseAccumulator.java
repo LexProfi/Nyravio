@@ -53,24 +53,51 @@ public final class ResponseAccumulator {
     }
 
     private StreamEvent.UsageReport progress;
+    private int activeCall = -1;
+    private StreamEvent.UsageReport measured;
+
+    synchronized void beginCall(int index) {
+        if (index > activeCall) {
+            activeCall = index;
+            measured = null;
+        }
+    }
+
+    synchronized void measure(StreamEvent.UsageReport report) {
+        if (report.callIndex() == activeCall) measured = report;
+    }
+
     private final List<Invocation> calls = new ArrayList<>();
     private boolean callsLimited;
     record Invocation(Integer index, String modelId, Integer window, Counts counts) {}
 
     record Measurements(Counts last, Counts totals, Integer callIndex, String modelId, Integer window,
-                        boolean interrupted, java.util.Set<Counter> missing, List<Invocation> calls, boolean callsLimited) {}
+                        boolean interrupted, boolean lastInputConfirmed, java.util.Set<Counter> missing,
+                        List<Invocation> calls, boolean callsLimited) {}
 
     String withUsage(String metadata, boolean interrupted) {
+        return withUsage(metadata, interrupted, false);
+    }
+
+    String sealUsage(String metadata) {
+        return withUsage(metadata, true, true);
+    }
+
+    private synchronized String withUsage(String metadata, boolean interrupted, boolean sealing) {
         var latest = interrupted && progress != null ? progress : lastCall;
+        if (interrupted && measured != null && (lastCall == null || lastCall.callIndex() == null
+                || activeCall > lastCall.callIndex())) latest = measured;
         if (latest == null) return metadata;
         var totals = latest == lastCall ? usageReport : mergeUsage(usageReport, latest);
         return ResponseProvenance.withUsage(metadata, new Measurements(new Counts(latest),
-                new Counts(totals), latest.callIndex(), resolvedModelId, window, interrupted, missing, calls, callsLimited));
+                new Counts(totals), latest.callIndex(), resolvedModelId, window, interrupted,
+                sealing && latest.inputTokens() != null && Integer.valueOf(activeCall).equals(latest.callIndex()),
+                missing, calls, callsLimited));
     }
 
     private volatile String agentLastParentId;
 
-    public void observe(StreamEvent event) {
+    public synchronized void observe(StreamEvent event) {
         switch (event) {
             case StreamEvent.ProvenanceEvent proof -> provenance = proof.snapshot();
             case StreamEvent.ContentDelta delta -> {

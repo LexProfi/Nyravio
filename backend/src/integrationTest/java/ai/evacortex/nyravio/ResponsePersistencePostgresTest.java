@@ -390,6 +390,8 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
                         } catch (InterruptedException ex) {
                             throw new IllegalStateException(ex);
                         }
+                        assertThat(turns.lockPartialCheckpoint(id, tenant, "other")).isNull();
+                        assertThat(turns.lockPartialCheckpoint(id, tenant, owner)).isEqualTo(metadata);
                         if (includeLink) assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
                         else history.finishTurn(id, tenant, owner, false);
                     });

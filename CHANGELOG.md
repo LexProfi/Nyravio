@@ -70,6 +70,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Keep the latest cumulative token counts on Stop or a handled disconnect. Model switching checks a confirmed previous input even when the output count is incomplete.
 - Saved partial responses distinguish unknown action timing from unknown outcomes. The context meter restores known token counts across calls after reload and marks incomplete totals as lower bounds.
 
 - Canvas keeps the generation animation visible until the sandbox confirms that a page or interactive preview is ready. Interrupted HTML can be inspected as source without running it. Rejected diagrams and charts show their source only on request.

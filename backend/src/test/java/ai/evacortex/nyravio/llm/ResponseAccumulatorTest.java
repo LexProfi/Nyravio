@@ -20,6 +20,58 @@ import org.junit.jupiter.api.Test;
 
 class ResponseAccumulatorTest {
     @Test
+    void interruptionSealsCumulativeMeasurementsEvenBetweenProgressEvents() {
+        var acc = new ResponseAccumulator();
+        var json = new tools.jackson.databind.ObjectMapper();
+        var updates = reactor.core.publisher.Sinks.many().unicast().<StreamEvent>onBackpressureBuffer();
+        var checkpoints = new java.util.concurrent.atomic.AtomicInteger();
+        var subscription = LlmAdapter.normalizeCall(LlmAdapter.normalizeTurn(updates.asFlux()), 0)
+                .contextWrite(c -> c.put(StreamEvent.UsageProgress.class, -1).put(ResponseAccumulator.class, acc))
+                .doOnNext(e -> {
+                    if (e instanceof StreamEvent.UsageProgress p && p.newDimension()) checkpoints.incrementAndGet();
+                })
+                .subscribe(acc::observe);
+        updates.tryEmitNext(new StreamEvent.UsageReport(100, null, null, 20, null));
+        for (int count : new int[]{0, 5, 100, 500, 500, 1500}) {
+            updates.tryEmitNext(new StreamEvent.UsageReport(null, count, Math.min(10, count), null, null));
+            var current = json.readTree(acc.sealUsage(null)).get("usage");
+            assertThat(current.at("/totals/completionTokens").asInt()).isEqualTo(count);
+            assertThat(current.at("/lastInputConfirmed").asBoolean()).isTrue();
+        }
+        subscription.dispose();
+        var saved = json.readTree(acc.sealUsage("{\"prefixIndex\":{}}"));
+        assertThat(saved.has("prefixIndex")).isTrue();
+        assertThat(saved.at("/usage/totals/promptTokens").asInt()).isEqualTo(100);
+        assertThat(saved.at("/usage/totals/completionTokens").asInt()).isEqualTo(1500);
+        assertThat(saved.at("/usage/totals/cacheReadTokens").asInt()).isEqualTo(20);
+        assertThat(saved.at("/usage/totals/reasoningTokens").asInt()).isEqualTo(10);
+        assertThat(checkpoints.get()).isEqualTo(2);
+    }
+
+    @Test
+    void aNewCallInvalidatesPriorWindowAttributionWithoutDroppingTotals() {
+        var acc = new ResponseAccumulator();
+        var json = new tools.jackson.databind.ObjectMapper();
+        acc.beginCall(0);
+        acc.observe(new StreamEvent.UsageReport(8000, 100, null, null, null, 0));
+        acc.beginCall(1);
+        acc.measure(new StreamEvent.UsageReport(9999, 120, null, null, null, 0));
+        var pending = json.readTree(acc.sealUsage(null)).get("usage");
+        assertThat(pending.at("/lastInputConfirmed").asBoolean()).isFalse();
+        assertThat(pending.at("/totals/promptTokens").asInt()).isEqualTo(8000);
+        acc.measure(new StreamEvent.UsageReport(20, null, null, null, null, 1));
+        var sealed = json.readTree(acc.sealUsage(null)).get("usage");
+        assertThat(sealed.at("/lastInputConfirmed").asBoolean()).isTrue();
+        assertThat(sealed.at("/last/promptTokens").asInt()).isEqualTo(20);
+        assertThat(sealed.at("/totals/promptTokens").asInt()).isEqualTo(8020);
+        assertThat(json.readTree(acc.withUsage(null, true)).at("/usage/lastInputConfirmed").asBoolean()).isFalse();
+        acc.observe(new StreamEvent.UsageReport(20, 3, null, null, null, 1));
+        var completed = json.readTree(acc.withUsage(null, false)).get("usage");
+        assertThat(completed.at("/totals/promptTokens").asInt()).isEqualTo(8020);
+        assertThat(completed.at("/totals/completionTokens").asInt()).isEqualTo(103);
+    }
+
+    @Test
     void anOpenCallContributesOnceBeforeAndAfterItsFinalReport() {
         var acc = new ResponseAccumulator();
         acc.observe(new StreamEvent.UsageReport(100, 40, 10, 20, null, 0));

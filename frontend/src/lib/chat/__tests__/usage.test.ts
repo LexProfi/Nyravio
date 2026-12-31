@@ -100,3 +100,26 @@ it('keeps unknown, zero, missing rounds and final occupancy separate', () => {
 	expect(result?.partial?.promptTokens).toBe(true);
 	expect(restoreUsage(undefined)).toBeUndefined();
 });
+
+it('warns only for the confirmed last input after an interrupted turn', () => {
+	const previous = snapshotModel([wide], 'w');
+	const snapshot = {
+		last: { promptTokens: 8000, completionTokens: 5 },
+		totals: { promptTokens: 16000, completionTokens: 55 },
+		missing: [],
+		interrupted: true,
+		lastInputConfirmed: true
+	};
+	const usage = restoreUsage(snapshot)!;
+	expect(usage.totalTokens).toBeUndefined();
+	expect(usage.completionTokens).toBeUndefined();
+	expect(usage.reportedTokens).toBe(16055);
+	expect(switchWarning(small, previous, usage, [], false)).toContain('exceed capacity');
+	for (const other of [
+		{ ...snapshot, lastInputConfirmed: false },
+		{ ...snapshot, last: { promptTokens: 100 } },
+		{ ...snapshot, last: {} }
+	]) {
+		expect(switchWarning(small, previous, restoreUsage(other)!, [], false)).not.toContain('exceed');
+	}
+});

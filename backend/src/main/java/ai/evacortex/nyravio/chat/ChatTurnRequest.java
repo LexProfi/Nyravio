@@ -141,6 +141,10 @@ public class ChatTurnRequest implements org.springframework.data.domain.Persista
         return replacementUserMessageId;
     }
 
+    public void sealPartial(String metadata) {
+        partialProvenance = metadata;
+    }
+
     public void finish(boolean succeeded) {
         if (succeeded) {
             partialKey = null;

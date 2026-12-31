@@ -343,6 +343,14 @@ For example, 100 input and 40 output tokens followed by 30 input tokens
 with unknown output means **at least 170 tokens**. The meter shows provider
 measurements and does not calculate charges.
 
+For cumulative reports, the latest high-water mark replaces earlier counts
+from the same call. The live meter can lag behind rapid updates. On Stop or
+a handled disconnect, the server running the stream saves the latest
+measurements with the interrupted turn. If that process crashes or a
+different server handles Stop, only committed checkpoints are available.
+A confirmed last input can still trigger a warning when switching to a
+smaller model. Without a final output count, window occupancy stays unknown.
+
 ## Answer evidence and privacy
 
 An authenticated chat can receive a `provenance` snapshot in the event stream.
