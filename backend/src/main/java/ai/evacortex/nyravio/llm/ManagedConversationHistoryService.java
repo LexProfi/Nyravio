@@ -60,6 +60,28 @@ public class ManagedConversationHistoryService {
                 && operations.existsByIdAndTenantIdAndOwnerIdAndStatusIn(id, tenant, owner, java.util.List.of("IN_PROGRESS", "COMPLETED")), checkInterval);
     }
 
+    private record TurnKey(String tenant, String owner, String id) {}
+    private final java.util.concurrent.ConcurrentMap<TurnKey, ResponseAccumulator> liveUsage =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    void trackUsage(String id, String tenant, String owner, ResponseAccumulator accumulator) {
+        liveUsage.putIfAbsent(new TurnKey(tenant, owner, id), accumulator);
+    }
+
+    void releaseUsage(String id, String tenant, String owner, ResponseAccumulator accumulator) {
+        liveUsage.remove(new TurnKey(tenant, owner, id), accumulator);
+    }
+
+    // Both explicit Stop and transport failure seal the same row under the conversation lock.
+    // Read the latest committed prefix, since admission may have loaded a stale entity.
+    private void sealUsage(ChatTurnRequest turn) {
+        var key = new TurnKey(turn.getTenantId(), turn.getOwnerId(), turn.getId());
+        var live = liveUsage.get(key);
+        if (live == null) return;
+        String checkpoint = operations.lockPartialCheckpoint(key.id(), key.tenant(), key.owner());
+        if (checkpoint != null) turn.sealPartial(live.sealUsage(checkpoint));
+    }
+
     private final ArtifactService artifacts;
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
@@ -552,6 +574,7 @@ public class ManagedConversationHistoryService {
         if (restoredHeadId != null) {
             threadOpt.get().setActiveHeadMessageId(restoredHeadId);
         }
+        sealUsage(operation);
         operation.finish(false);
         operations.save(operation);
         cancellations.afterCommit(tenantId, ownerId, requestId);
@@ -584,6 +607,7 @@ public class ManagedConversationHistoryService {
                 finishThread.setActiveHeadMessageId(restoredHeadId);
             }
         }
+        if (!succeeded) sealUsage(operation);
         operation.finish(succeeded);
         operations.save(operation);
     }

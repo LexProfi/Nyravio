@@ -31,6 +31,7 @@ export interface StreamCallbacks {
 	): void;
 	onToolStarted?(id: string): void;
 	onUsage(usage: UsageCounters, callIndex?: number): void;
+	onUsageProgress?(usage: UsageCounters, index: number): void;
 	onFinish(reason: string): void;
 	onError(error: Error): void;
 	onInterrupted?(error: Error): void;
@@ -190,6 +191,19 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		return true;
 	}
 
+	if (chunk.usage_progress && chunk.usage_call != null) {
+		const p = chunk.usage_progress;
+		callbacks.onUsageProgress?.(
+			{
+				promptTokens: p.prompt_tokens,
+				completionTokens: p.completion_tokens,
+				reasoningTokens: p.reasoning_tokens,
+				cacheReadTokens: p.cache_read_tokens,
+				cacheWriteTokens: p.cache_write_tokens
+			},
+			chunk.usage_call
+		);
+	}
 	if (chunk.usage) {
 		callbacks.onUsage(
 			{

@@ -111,7 +111,10 @@ final class PartialEvidence {
         var activity = reconcile(summary, index, length, ledger, metadata != null);
         var result = new Summary(summary.web().stream().filter(w -> web.contains(w.index())).toList(),
                 rounds, activity, summary.limited() || index == null || activity.size() > summary.activity().size());
-        return ResponseProvenance.store(null, new Snapshot(result,
+        // Consumption covers the whole attempt independently of the retained text.
+        var saved = JSON.createObjectNode();
+        if (root.has("usage")) saved.set("usage", root.get("usage"));
+        return ResponseProvenance.write(saved, new Snapshot(result,
                 new References(refs == null ? null : refs.project(), documents, chats, inherited)));
     }
 
@@ -120,19 +123,22 @@ final class PartialEvidence {
         var activity = new ArrayList<Activity>();
         for (int i = 0; i < summary.activity().size(); i++) {
             var a = summary.activity().get(i);
+            Integer offset = index != null && index.actions() != null && i < index.actions().size()
+                    ? index.actions().get(i) : null;
             activity.add(new Activity(a.operation(), a.outcome(), a.round(), a.durationMs(), a.found(),
-                    index != null && index.actions().get(i) >= length));
+                    offset == null ? PrefixPosition.UNKNOWN
+                            : offset >= length ? PrefixPosition.AFTER : PrefixPosition.WITHIN));
         }
         // Cancellation can suppress the result event after a durable dispatch. Never retry it.
         for (var row : ledger) {
-            if (index == null && hasCheckpoint) continue;
-            Integer position = index == null ? null : index.calls().get(row.getCallId());
+            if (index == null && hasCheckpoint && !summary.activity().isEmpty()) continue;
+            Integer position = index == null || index.calls() == null ? null : index.calls().get(row.getCallId());
             boolean changed = row.getChange() != null && Set.of("STORED", "SUPERSEDED", "FORGOTTEN").contains(row.getChange());
             if (position != null) {
                 if (changed) {
                     var prior = activity.get(position);
                     activity.set(position, new Activity(prior.operation(), "completed", prior.round(),
-                            prior.durationMs(), prior.found(), prior.afterPrefix()));
+                            prior.durationMs(), prior.found(), prior.position()));
                 }
                 continue;
             }
@@ -143,7 +149,7 @@ final class PartialEvidence {
                 case "CANCELLED" -> "cancelled";
                 default -> "unknown";
             };
-            activity.add(new Activity(ResponseProvenance.operation(row.getOperation()), outcome, null, null, 0, false));
+            activity.add(new Activity(ResponseProvenance.operation(row.getOperation()), outcome, null, null, 0, PrefixPosition.UNKNOWN));
         }
         return activity;
     }

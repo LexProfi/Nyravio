@@ -472,6 +472,10 @@ public class PersonalMemoryService {
         }
 
         UserFact fact = found.get();
+        if (fact.getProjectId() != null
+                && !projectAccessPolicy.canAccess(tenantId, userId, fact.getProjectId())) {
+            return new MemoryOperationResult.NotFound();
+        }
         if (fact.isForgotten()) {
             return new MemoryOperationResult.AlreadyForgotten();
         }
@@ -885,6 +889,7 @@ public class PersonalMemoryService {
 
         List<UserFact> facts = repository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
                 factIds, tenantId, userId);
+        facts = filterAccessible(facts, tenantId, userId);
         if (facts.isEmpty()) {
             return new MemoryOperationResult.BatchForgetResult(0);
         }
@@ -1374,16 +1379,5 @@ public class PersonalMemoryService {
             case FORGOTTEN -> new MemoryOperationResult.Forgotten(0);
             case NO_CHANGE -> new MemoryOperationResult.NoChange();
         };
-    }
-
-    public record UnavailableFact(String id, int version, java.time.Instant createdAt) {}
-
-    @Transactional(readOnly = true)
-    public Page<UnavailableFact> unavailable(String tenant, String user, Pageable page) {
-        var visible = UserFactSpecifications.accessibleProjects(resolveAccessibleProjectIds(tenant, user));
-        var owned = UserFactSpecifications.base(tenant, user).and(Specification.not(visible));
-        var fixed = PageRequest.of(page.getPageNumber(), capPageSize(page).getPageSize(),
-                Sort.by("createdAt", "id").descending());
-        return repository.findAll(owned, fixed).map(f -> new UnavailableFact(f.getId(), f.getVersion(), f.getCreatedAt()));
     }
 }

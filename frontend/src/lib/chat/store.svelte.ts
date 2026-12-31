@@ -493,7 +493,21 @@ async function loadMessages(
 		const response = await messagePage(threadId, 0);
 		if (!guard.isValid() || messageLoads.get(threadId) !== load) return false;
 		const conversation = conversations.get(threadId);
-		if (conversation) conversation.deferredThread = null;
+		if (conversation) {
+			conversation.deferredThread = null;
+			const head = response.content.at(-1);
+			if (head?.role === 'assistant' && head.usage) {
+				conversation.lastUsage = head.usage;
+				conversation.usageModel = snapshotModel(
+					modelStore.models,
+					head.usage.modelId ?? head.modelId ?? undefined,
+					head.usage.window
+				);
+			} else if (!preserveHistory) {
+				conversation.lastUsage = null;
+				conversation.usageModel = null;
+			}
+		}
 		const existing = messagesCache.get(threadId);
 		if (existing && preserveHistory) {
 			const tail = existing.at(-1);
@@ -1030,6 +1044,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 	run.lastAttemptHadToolActivity = false;
 
 	let finalized = false;
+	let closedUsage: UsageInfo | null = null;
 	let receivedArtifact = false;
 
 	function finalizeStream() {
@@ -1133,10 +1148,19 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			if (run.activeTaskId === event.taskId && !TERMINAL_TASK_STATES.has(run.activeTaskState ?? ''))
 				run.activeTaskState = event.state.toLowerCase();
 		},
+		onUsageProgress(usage, index) {
+			if (revision !== run.streamRevision || !run.abortController) return;
+			const current = accumulateUsage(closedUsage, usage, index);
+			if (current === closedUsage) return;
+			run.usageModel = run.dispatchModel;
+			run.lastUsage = accumulateUsage(current, {});
+		},
 		onUsage(usage: UsageCounters, callIndex?: number) {
 			if (revision !== run.streamRevision || !run.abortController) return;
-			const next = accumulateUsage(run.lastUsage, usage, callIndex);
-			if (next !== run.lastUsage) run.usageModel = run.dispatchModel;
+			const next = accumulateUsage(closedUsage, usage, callIndex);
+			if (next === closedUsage) return;
+			closedUsage = next;
+			run.usageModel = run.dispatchModel;
 			run.lastUsage = next;
 		},
 		onFinish() {

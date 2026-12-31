@@ -502,6 +502,28 @@ class ManagedConversationHistoryServiceTest {
         org.mockito.Mockito.verifyNoInteractions(fixture.messages());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void interruptionCombinesTheLockedPrefixWithTheLatestLocalMeasurement(boolean stop) {
+        String id = UUID.randomUUID().toString();
+        var turn = new ChatTurnRequest(id, "thread", "tenant", "user");
+        var fixture = managedFixture(List.of());
+        when(fixture.operations().findById(id)).thenReturn(Optional.of(turn));
+        when(fixture.operations().existsByIdAndTenantIdAndOwnerIdAndStatus(
+                id, "tenant", "user", "IN_PROGRESS")).thenReturn(true);
+        when(fixture.operations().lockPartialCheckpoint(id, "tenant", "user"))
+                .thenReturn("{\"prefixIndex\":{},\"usage\":{}}");
+        var live = new ResponseAccumulator();
+        live.beginCall(0);
+        live.measure(new StreamEvent.UsageReport(100, 1500, null, null, null, 0));
+        fixture.service().trackUsage(id, "tenant", "user", live);
+        if (stop) assertThat(fixture.service().cancelTurn(id, "tenant", "user")).isTrue();
+        else fixture.service().finishTurn(id, "tenant", "user", false);
+        fixture.service().releaseUsage(id, "tenant", "user", live);
+        assertThat(turn.partialProvenance()).contains("prefixIndex", "\"completionTokens\":1500",
+                "\"lastInputConfirmed\":true");
+    }
+
     @Test
     void acknowledgedCancellationRestoresPreviousBranchAndIsIdempotent() {
         String requestId = UUID.randomUUID().toString();

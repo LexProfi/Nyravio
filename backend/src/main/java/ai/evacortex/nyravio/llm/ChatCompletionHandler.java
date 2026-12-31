@@ -137,6 +137,11 @@ public class ChatCompletionHandler {
                                                   ChatCompletionRequest request,
                                                   String tenantId,
                                                   String ownerId) {
+        return wrapWithPersistence(events, request, tenantId, ownerId, new ResponseAccumulator());
+    }
+
+    Flux<StreamEvent> wrapWithPersistence(Flux<StreamEvent> events, ChatCompletionRequest request,
+                                          String tenantId, String ownerId, ResponseAccumulator accumulator) {
         String chatId = extractChatId(request);
         if (chatId == null) {
             return events;
@@ -165,7 +170,6 @@ public class ChatCompletionHandler {
         String preparedUserMessageId = request.auxiliaryFields() == null ? null
                 : request.auxiliaryFields().get("nyravio.prepared_user_message_id");
         List<String> fileIds = extractFileIds(request);
-        ResponseAccumulator accumulator = new ResponseAccumulator();
         ArtifactHandles handles = new ArtifactHandles(artifactService.identities(chatId, tenantId));
         handles.capture(request.messages());
         ToolHistoryCollector toolCollector = new ToolHistoryCollector(
@@ -417,7 +421,7 @@ public class ChatCompletionHandler {
                 accumulator.getFinishReason() != null
                         ? accumulator.getFinishReason().name()
                                 .toLowerCase(Locale.ROOT) : null,
-                ResponseProvenance.store(metadata, accumulator.provenance()));
+                accumulator.withUsage(ResponseProvenance.store(metadata, accumulator.provenance()), false));
         if (message == null || message.getId() == null) {
             throw new IllegalStateException("Assistant response was not persisted");
         }

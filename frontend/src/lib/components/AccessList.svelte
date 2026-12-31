@@ -14,13 +14,11 @@
  -->
 <script lang="ts">
 	import { api } from '#lib/api/client.ts';
-	import { deleteFact } from '#lib/memory/api.ts';
 	import type { PageResponse } from '#lib/api/types.ts';
 	import Button from './Button.svelte';
-	let { collection }: { collection?: string } = $props();
+	let { collection }: { collection: string } = $props();
 	type Grant = { id: string; name: string; archived: boolean };
-	type Fact = { id: string; version: number; createdAt: string };
-	let rows = $state<(Grant | Fact)[]>([]);
+	let rows = $state<Grant[]>([]);
 	let busy = $state(false),
 		error = $state(false),
 		index = $state(0),
@@ -29,10 +27,8 @@
 		busy = true;
 		error = false;
 		try {
-			const path = collection
-				? '/api/corpora/' + encodeURIComponent(collection) + '/project-access'
-				: '/api/memory/facts/unavailable';
-			const result = await api.get<PageResponse<Grant | Fact>>(path + '?page=' + n + '&size=10');
+			const path = '/api/corpora/' + encodeURIComponent(collection) + '/project-access';
+			const result = await api.get<PageResponse<Grant>>(path + '?page=' + n + '&size=10');
 			if (n > 0 && result.content.length === 0) {
 				await load(n - 1);
 				return;
@@ -47,20 +43,17 @@
 			busy = false;
 		}
 	}
-	async function remove(row: Grant | Fact) {
+	async function remove(row: Grant) {
 		if (busy) return;
-		if ('version' in row && !window.confirm('Forget this personal memory permanently?')) return;
 		busy = true;
 		try {
-			if ('version' in row) await deleteFact(row.id, row.version);
-			else if (collection)
-				await api.delete(
-					'/api/projects/' +
-						encodeURIComponent(row.id) +
-						'/corpus-bindings/' +
-						encodeURIComponent(collection) +
-						'/project-use'
-				);
+			await api.delete(
+				'/api/projects/' +
+					encodeURIComponent(row.id) +
+					'/corpus-bindings/' +
+					encodeURIComponent(collection) +
+					'/project-use'
+			);
 			await load(index);
 		} catch {
 			error = true;
@@ -75,11 +68,10 @@
 		if (e.currentTarget.open && !busy) void load(0);
 	}}
 >
-	<summary>{collection ? 'Project access' : 'Unavailable project memories'}</summary>
+	<summary>Project access</summary>
 	<p>
-		{collection
-			? 'These projects have permission to search current and future documents. You can revoke permission even while access is paused.'
-			: 'Your memories from projects you cannot access. Only the creation date is shown. Forgetting a memory is permanent.'}
+		These projects have permission to search current and future documents. You can revoke permission
+		even while access is paused.
 	</p>
 	{#if busy}<p role="status">Updating…</p>
 	{:else if error}<p role="alert">
@@ -90,16 +82,10 @@
 	{:else}
 		{#each rows as row (row.id)}
 			<div>
-				<span
-					>{#if 'version' in row}Memory · {new Date(
-							row.createdAt
-						).toLocaleString()}{:else}{row.name}{row.archived ? ' · Archived' : ''}{/if}</span
-				>
-				<Button variant="secondary" size="sm" onclick={() => remove(row)}
-					>{collection ? 'Revoke access' : 'Forget'}</Button
-				>
+				<span>{row.name}{row.archived ? ' · Archived' : ''}</span>
+				<Button variant="secondary" size="sm" onclick={() => remove(row)}>Revoke access</Button>
 			</div>
-		{:else}<p>{collection ? 'No project permissions.' : 'No unavailable memories.'}</p>{/each}
+		{:else}<p>No project permissions.</p>{/each}
 		{#if pages > 1}<div>
 				<Button size="sm" disabled={index === 0} onclick={() => load(index - 1)}>Previous</Button
 				>{index + 1} / {pages}<Button

@@ -40,9 +40,12 @@ public class MemoryController {
     private final PersonalMemoryService memoryService;
     private final MemoryOperationPolicy operationPolicy;
 
-    public MemoryController(PersonalMemoryService memoryService,
+    private final UnavailableMemories unavailable;
+
+    public MemoryController(PersonalMemoryService memoryService, UnavailableMemories unavailable,
                             MemoryOperationPolicy operationPolicy) {
         this.memoryService = memoryService;
+        this.unavailable = unavailable;
         this.operationPolicy = operationPolicy;
     }
 
@@ -322,11 +325,23 @@ public class MemoryController {
     }
 
     @GetMapping("/facts/unavailable")
-    public ResponseEntity<?> unavailable(Pageable page, HttpServletRequest request) {
+    public ResponseEntity<?> unavailable(HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         var policy = operationPolicy.checkListView(claims.tenantId());
         if (!policy.allowed()) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        return ResponseEntity.ok(memoryService.unavailable(claims.tenantId(), claims.subject(), page));
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(unavailable.review(claims.tenantId(), claims.subject()));
+    }
+
+    public record Confirmation(@jakarta.validation.constraints.NotBlank
+                               @jakarta.validation.constraints.Size(max = 128) String confirmation) {}
+
+    @PostMapping("/facts/unavailable/forget")
+    public ResponseEntity<?> forgetUnavailable(@Valid @RequestBody Confirmation body, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return ResponseEntity.ok(Map.of("forgotten", unavailable.forget(
+                claims.tenantId(), claims.subject(), body.confirmation())));
     }
 }

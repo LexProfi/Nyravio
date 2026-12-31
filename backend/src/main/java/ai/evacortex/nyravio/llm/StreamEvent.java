@@ -54,6 +54,9 @@ public sealed interface StreamEvent {
     record CodeResultEvent(String stdout, String stderr, int exitStatus,
                            List<String> outputFiles) implements StreamEvent {}
 
+    /** Lower bound for an open invocation, superseded by its final report. */
+    record UsageProgress(UsageReport report, boolean newDimension) implements StreamEvent {}
+
     record UsageReport(Integer inputTokens, Integer outputTokens,
                        Integer reasoningTokens, Integer cacheReadTokens,
                        Integer cacheWriteTokens, Integer callIndex) implements StreamEvent {

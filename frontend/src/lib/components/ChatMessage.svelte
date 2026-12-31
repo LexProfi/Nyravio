@@ -681,6 +681,7 @@
 	{#if message && !isUser && !readonly && !isStreaming && !message.edited && (webSources.length || proof)}
 		{#key message.id}
 			<SourcePanel
+				partial={message.finishReason === 'partial'}
 				bind:this={panel}
 				sources={webSources}
 				html={parsed.html}

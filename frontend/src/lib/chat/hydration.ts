@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { restoreUsage } from './usage.ts';
 import { memoryOutcome } from '#lib/memory/outcome.ts';
 import type { ChatMessage, ToolCallInfo } from './types.ts';
 
@@ -50,13 +51,16 @@ export function hydrateToolResults(messages: ChatMessage[]): ChatMessage[] {
 		let msg = raw;
 		if (raw.role === 'assistant' && raw.metadata && !raw.edited) {
 			try {
-				const trace = JSON.parse(raw.metadata)?.provenance;
+				const meta = JSON.parse(raw.metadata);
+				const trace = meta?.provenance;
+				const usage = restoreUsage(meta?.usage);
+				if (usage) msg = { ...msg, usage };
 				if (
 					Array.isArray(trace?.web) &&
 					Array.isArray(trace.rounds) &&
 					Array.isArray(trace.activity)
 				)
-					msg = { ...raw, provenance: trace };
+					msg = { ...msg, provenance: trace };
 			} catch {
 				/* Older messages may have unrelated metadata. */
 			}

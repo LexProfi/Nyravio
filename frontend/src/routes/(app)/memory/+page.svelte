@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import AccessList from '#lib/components/AccessList.svelte';
+	import UnavailableMemories from '#lib/components/UnavailableMemories.svelte';
 	import { observeMemory } from '#lib/memory/outcome.ts';
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -313,7 +313,7 @@
 		</div>
 	</div>
 
-	<AccessList />
+	<UnavailableMemories />
 	{#if memoryStore.stats}
 		<div class="memory-stats">
 			<div class="memory-usage">

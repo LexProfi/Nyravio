@@ -27,9 +27,10 @@ import tools.jackson.databind.ObjectMapper;
 /** One generation only. Evidence is admitted after the provider accepts a filtered request. */
 public final class ResponseProvenance {
     public record Web(int index, String url, String title, String content) {}
-    public record Activity(String operation, String outcome, Integer round, Long durationMs, int found, boolean afterPrefix) {
+    public enum PrefixPosition { WITHIN, AFTER, UNKNOWN }
+    public record Activity(String operation, String outcome, Integer round, Long durationMs, int found, PrefixPosition position) {
         public Activity(String operation, String outcome, int round, Long durationMs, int found) {
-            this(operation, outcome, round, durationMs, found, false);
+            this(operation, outcome, round, durationMs, found, null);
         }
     }
     public record Round(int number, List<Integer> web, int memory, int recalled, int conversations, int documents) {}
@@ -283,6 +284,12 @@ public final class ResponseProvenance {
     static References references(String metadata) {
         if (metadata == null || !metadata.contains("\"privateReferences\"")) return null;
         return JSON.treeToValue(JSON.readTree(metadata).get("privateReferences"), References.class);
+    }
+
+    static String withUsage(String existing, ResponseAccumulator.Measurements usage) {
+        var root = existing == null ? JSON.createObjectNode() : (tools.jackson.databind.node.ObjectNode) JSON.readTree(existing);
+        root.set("usage", JSON.valueToTree(usage));
+        return JSON.writeValueAsString(root);
     }
 
     static String store(String existing, Snapshot snapshot) {

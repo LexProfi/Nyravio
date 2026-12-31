@@ -166,9 +166,10 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Autowired private ai.evacortex.nyravio.memory.PersonalMemoryService memory;
+    @Autowired private ai.evacortex.nyravio.memory.UnavailableMemories unavailable;
 
     @Test
-    void archivedGrantCanBeWithdrawnAndUnavailableFactsExposeOnlyRemovalHandles() {
+    void archivedGrantCanBeWithdrawnAndUnavailableFactsExposeOnlyAggregate() {
         var page = org.springframework.data.domain.PageRequest.of(0, 10);
         String owner = participant("USER");
         String admin = participant("ADMIN");
@@ -197,13 +198,100 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         corpora.saveAndFlush(personal);
         assertThat(projectService.pendingDeletion(tenant, admin, Role.ADMIN, page)).isEmpty();
         assertThat(corpusService.grants(tenant, user, personal.getId(), page)).isEmpty();
-        assertThat(memory.unavailable(tenant, user, page)).isEmpty();
+        assertThat(unavailable.review(tenant, user).count()).isZero();
         members.delete(membership);
-        var hidden = memory.unavailable(tenant, user, page).getContent();
-        assertThat(hidden).hasSize(1);
-        assertThat(hidden.getFirst().id()).isEqualTo(fact.getId());
-        assertThat(objectMapper.writeValueAsString(hidden)).doesNotContain("Classified", id, "Independent");
-        assertThat(memory.unavailable(tenant, admin, page)).isEmpty();
+        var hidden = unavailable.review(tenant, user);
+        assertThat(hidden.count()).isOne();
+        assertThat(objectMapper.writeValueAsString(hidden))
+                .doesNotContain("Classified", id, fact.getId(), "Independent", "createdAt", "version");
+        assertThat(unavailable.review(tenant, admin).count()).isZero();
+    }
+
+    @Test
+    void failedVerificationAndRollbackLeaveTheEntireGroupAvailableForOneConcurrentRemoval() throws Exception {
+        var owner = participant("USER");
+        var project = projects.save(new Project(tenant, owner, "Project", null)).getId();
+        var fact = indexedFact("private", project);
+        var token = unavailable.review(tenant, user).confirmation();
+        doThrow(new IllegalStateException("membership failure")).when(members)
+                .findAllByProjectIdInAndUserIdIn(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        assertThatThrownBy(() -> unavailable.forget(tenant, user, token)).hasMessageContaining("membership failure");
+        org.mockito.Mockito.reset(members);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            assertThat(unavailable.forget(tenant, user, token)).isOne();
+            status.setRollbackOnly();
+        });
+        assertThat(factVectors.existsById(fact.getId())).isTrue();
+        assertThat(unavailable.review(tenant, user).count()).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from memory_operation_outcomes where tenant_id = ?",
+                Integer.class, tenant)).isZero();
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.Callable<Integer> remove = () -> {
+            TenantContext.set(tenant);
+            try {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return unavailable.forget(tenant, user, token);
+            } finally {
+                TenantContext.clear();
+            }
+        };
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var left = executor.submit(remove);
+            var right = executor.submit(remove);
+            assertThat(left.get(15, java.util.concurrent.TimeUnit.SECONDS)).isOne();
+            assertThat(right.get(15, java.util.concurrent.TimeUnit.SECONDS)).isOne();
+        }
+        assertThat(factVectors.existsById(fact.getId())).isFalse();
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where tenant_id = ? and action = 'FACT_BATCH_FORGOTTEN'",
+                Integer.class, tenant)).isOne();
+    }
+
+    @Test
+    void confirmationBindsOwnerMembershipAndVersionsAndReplaysOnlyTheOriginalOutcome() {
+        var owner = participant("USER");
+        var a = projects.save(new Project(tenant, owner, "A", null)).getId();
+        var b = projects.save(new Project(tenant, owner, "B", null)).getId();
+        var c = projects.save(new Project(tenant, owner, "C", null)).getId();
+        var first = indexedFact("first", a);
+        var second = indexedFact("second", b);
+        var global = indexedFact("global", null);
+        var accessible = indexedFact("accessible", projects.save(new Project(tenant, user, "Owned", null)).getId());
+        var other = facts.save(new UserFact(tenant, owner, "other", "general", null, b, null));
+        var original = unavailable.review(tenant, user);
+        assertThat(original.count()).isEqualTo(2);
+        assertThat(memory.forgetById(tenant, user, first.getId())).isFalse();
+        assertThat(memory.batchForgetLegacy(tenant, user, List.of(second.getId()))).isZero();
+        members.save(new ProjectMember(a, user));
+        var third = indexedFact("third", c);
+        var sameCount = unavailable.review(tenant, user);
+        assertThat(sameCount.count()).isEqualTo(2);
+        reject(original.confirmation());
+        jdbc.update("update user_facts set version = version + 1 where id = ?", second.getId());
+        reject(sameCount.confirmation());
+        var token = unavailable.review(tenant, user).confirmation();
+        assertThatThrownBy(() -> unavailable.forget(tenant, owner, token))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        assertThat(factVectors.existsById(second.getId())).isTrue();
+        assertThat(unavailable.forget(tenant, user, token)).isEqualTo(2);
+        var added = indexedFact("added", c);
+        assertThat(unavailable.forget(tenant, user, token)).isEqualTo(2);
+        assertThat(unavailable.review(tenant, user).count()).isOne();
+        members.save(new ProjectMember(b, user));
+        for (var fact : List.of(second, third)) {
+            memoryVectors.indexFact(fact);
+            assertThat(facts.findById(fact.getId()).orElseThrow().isForgotten()).isTrue();
+            assertThat(factVectors.existsById(fact.getId())).isFalse();
+        }
+        for (var fact : List.of(first, global, accessible, added, other)) {
+            assertThat(facts.findById(fact.getId()).orElseThrow().isForgotten()).isFalse();
+        }
+        assertThat(jdbc.queryForObject("select count(*) from memory_operation_outcomes where tenant_id = ?",
+                Integer.class, tenant)).isOne();
+    }
+
+    private void reject(String token) {
+        assertThatThrownBy(() -> unavailable.forget(tenant, user, token))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
     }
 
     @Test

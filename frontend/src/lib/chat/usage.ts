@@ -61,6 +61,57 @@ export function accumulateUsage(
 	};
 }
 
+/** The last call measures window occupancy. Totals cover the entire attempt. */
+export function restoreUsage(value: unknown): UsageInfo | undefined {
+	if (!value || typeof value !== 'object') return;
+	const raw = value as {
+		last?: UsageCounters;
+		totals?: UsageCounters;
+		missing?: string[];
+		interrupted?: boolean;
+		lastInputConfirmed?: boolean;
+		callIndex?: number;
+		modelId?: string;
+		window?: number;
+	};
+	if (!raw.last || !raw.totals || !Array.isArray(raw.missing)) return;
+	const names = ['INPUT', 'OUTPUT', 'REASONING', 'CACHE_READ', 'CACHE_WRITE'];
+	const totals: UsageCounters = {},
+		last: UsageCounters = {},
+		partial: UsageInfo['partial'] = {};
+	for (const [i, key] of counters.entries()) {
+		const sum = raw.totals[key],
+			count = raw.last[key];
+		if (sum != null) {
+			if (!Number.isSafeInteger(sum) || sum < 0) return;
+			totals[key] = sum;
+		}
+		if (count != null) {
+			if (!Number.isSafeInteger(count) || count < 0 || sum == null || sum < count) return;
+			// Older interrupted snapshots can describe an earlier tool round.
+			if (!raw.interrupted || (key === 'promptTokens' && raw.lastInputConfirmed === true))
+				last[key] = count;
+		}
+		if (raw.interrupted || count == null || raw.missing.includes(names[i])) partial[key] = true;
+	}
+	return {
+		...last,
+		totals,
+		partial,
+		callIndex: raw.callIndex ?? undefined,
+		modelId: raw.modelId ?? undefined,
+		window: raw.window ?? null,
+		totalTokens:
+			last.promptTokens == null || last.completionTokens == null
+				? undefined
+				: last.promptTokens + last.completionTokens,
+		reportedTokens:
+			totals.promptTokens == null && totals.completionTokens == null
+				? undefined
+				: (totals.promptTokens ?? 0) + (totals.completionTokens ?? 0)
+	};
+}
+
 export interface UsageModel {
 	id: string;
 	name: string;
