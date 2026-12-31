@@ -39,7 +39,7 @@ test.describe('New chat page', () => {
 		await page.route('**/api/stt/transcribe', async (r) => {
 			uploads++;
 			expect(r.request().postDataBuffer()?.toString()).toContain('sample-target');
-			await gate;
+			if (uploads === 2) await gate;
 			expect(r.request().postDataBuffer()?.length).toBeGreaterThan(100);
 			await r.fulfill({ json: { text: 'Привет', detectedLanguage: 'ru', durationMs: null } });
 		});
@@ -56,6 +56,12 @@ test.describe('New chat page', () => {
 		const stop = page.getByRole('button', { name: 'Stop dictation' });
 		await expect(stop).toBeInViewport();
 		await expect(page.locator('.mic-duration')).toHaveText('0:01');
+		await stop.click();
+		await expect(draft).toHaveValue('До Привет после');
+		await expect(draft).toBeFocused();
+		expect(uploads).toBe(1);
+		await start.click();
+		await expect(page.locator('.mic-duration')).toHaveText('0:01');
 		await draft.press('Enter');
 		await draft.press('Enter');
 		await expect(page.getByRole('button', { name: 'Cancel transcription' })).toBeVisible();
@@ -64,7 +70,7 @@ test.describe('New chat page', () => {
 		release();
 		await expect(draft).toHaveValue('До Привет после правки');
 		await expect(draft).toBeFocused();
-		expect(uploads).toBe(1);
+		expect(uploads).toBe(2);
 	});
 	test.beforeEach(async ({ page }) => {
 		await mockAuthenticatedApi(page);

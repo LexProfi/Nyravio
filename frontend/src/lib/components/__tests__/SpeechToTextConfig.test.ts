@@ -117,7 +117,9 @@ it('suggests a model only for a new official connection', async () => {
 	const model = screen.getByLabelText('Transcription model') as HTMLInputElement;
 	await fireEvent.change(select, { target: { value: '0' } });
 	expect(model.value).toBe('gpt-transcribe');
-	expect(screen.getByText(/api.openai.com\/v1\/audio/)).toBeTruthy();
+	expect(
+		screen.getByText('Audio destination · https://api.openai.com/v1/audio/transcriptions')
+	).toBeTruthy();
 	await fireEvent.change(select, { target: { value: '9' } });
 	expect(model.value).toBe('');
 });
