@@ -32,8 +32,8 @@ function handle(): RecorderHandle {
 		cancel: vi.fn(),
 		getAnalyserNode: () =>
 			({
-				frequencyBinCount: 2,
-				getByteFrequencyData: (a: Uint8Array) => a.fill(100)
+				fftSize: 2,
+				getFloatTimeDomainData: (a: Float32Array) => a.fill(0.05)
 			}) as unknown as AnalyserNode,
 		getState: () => 'recording'
 	};
@@ -59,9 +59,11 @@ it('releases a late microphone grant after cancellation and ignores repeated sta
 });
 
 it('does not upload a late audio blob after cancellation', async () => {
+	vi.useFakeTimers();
 	const h = handle();
 	vi.mocked(startRecording).mockResolvedValue(h);
 	await sttStore.startListening(vi.fn());
+	await vi.advanceTimersByTimeAsync(150);
 	const promise = sttStore.stopAndTranscribe();
 	sttStore.cancel();
 	await promise;
@@ -76,6 +78,7 @@ it('isolates late transcripts and timeouts across drafts', async () => {
 	let finish!: (r: Awaited<ReturnType<typeof transcribe>>) => void;
 	vi.mocked(transcribe).mockReturnValueOnce(new Promise((r) => (finish = r)));
 	await sttStore.startListening(first);
+	await vi.advanceTimersByTimeAsync(150);
 	const pending = sttStore.stopAndTranscribe();
 	await vi.advanceTimersByTimeAsync(0);
 	expect(transcribe).toHaveBeenCalledOnce();
@@ -91,6 +94,7 @@ it('isolates late transcripts and timeouts across drafts', async () => {
 		detectedLanguage: null,
 		durationMs: null
 	});
+	await vi.advanceTimersByTimeAsync(150);
 	await Promise.all([sttStore.stopAndTranscribe(), sttStore.stopAndTranscribe()]);
 	expect(second).toHaveBeenCalledExactlyOnceWith('new');
 });
@@ -103,6 +107,7 @@ it('reports a timeout and allows an immediate retry', async () => {
 			new Promise((_r, reject) => signal!.addEventListener('abort', () => reject(signal!.reason)))
 	);
 	await sttStore.startListening(vi.fn());
+	await vi.advanceTimersByTimeAsync(150);
 	const pending = sttStore.stopAndTranscribe();
 	await vi.advanceTimersByTimeAsync(90000);
 	await pending;
@@ -116,13 +121,55 @@ it('discards an entirely silent microphone on automatic stop', async () => {
 	const h = handle();
 	h.getAnalyserNode = () =>
 		({
-			frequencyBinCount: 2,
-			getByteFrequencyData: (a: Uint8Array) => a.fill(0)
+			fftSize: 2,
+			getFloatTimeDomainData: (a: Float32Array) => a.fill(0)
 		}) as unknown as AnalyserNode;
 	vi.mocked(startRecording).mockResolvedValue(h);
 	await sttStore.startListening(vi.fn());
-	await vi.advanceTimersByTimeAsync(3200);
+	await vi.advanceTimersByTimeAsync(8200);
 	expect(h.cancel).toHaveBeenCalledOnce();
 	expect(sttStore.errorMessage).toContain('No microphone signal');
 	expect(transcribe).not.toHaveBeenCalled();
+});
+
+it.each([0, 0.0003, 0.005])(
+	'does not submit sustained background level %f on manual stop',
+	async (level) => {
+		vi.useFakeTimers();
+		const h = handle();
+		h.getAnalyserNode = () =>
+			({
+				fftSize: 64,
+				getFloatTimeDomainData: (a: Float32Array) => a.fill(level)
+			}) as unknown as AnalyserNode;
+		vi.mocked(startRecording).mockResolvedValue(h);
+		await sttStore.startListening(vi.fn());
+		await vi.advanceTimersByTimeAsync(4000);
+		expect(sttStore.state).toBe('listening');
+		await sttStore.stopAndTranscribe();
+		expect(transcribe).not.toHaveBeenCalled();
+		expect(h.cancel).toHaveBeenCalledOnce();
+	}
+);
+it('allows delayed quiet speech and a pause before a second phrase', async () => {
+	vi.useFakeTimers();
+	const h = handle();
+	let level = 0;
+	h.getAnalyserNode = () =>
+		({
+			fftSize: 64,
+			getFloatTimeDomainData: (a: Float32Array) => a.fill(level)
+		}) as unknown as AnalyserNode;
+	vi.mocked(startRecording).mockResolvedValue(h);
+	await sttStore.startListening(vi.fn());
+	await vi.advanceTimersByTimeAsync(4200);
+	for (let i = 0; i < 2; i++) {
+		level = 0.003;
+		await vi.advanceTimersByTimeAsync(500);
+		level = 0;
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(transcribe).not.toHaveBeenCalled();
+	}
+	await vi.advanceTimersByTimeAsync(650);
+	expect(transcribe).toHaveBeenCalledOnce();
 });

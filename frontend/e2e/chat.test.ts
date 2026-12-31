@@ -31,11 +31,15 @@ test.describe('New chat page', () => {
 			};
 		});
 		await page.route('**/api/stt/settings', (r) =>
-			r.fulfill({ json: { enabled: true, maxDurationSeconds: 60 } })
+			r.fulfill({ json: { enabled: true, destination: 'sample-target', maxDurationSeconds: 60 } })
 		);
 		let uploads = 0;
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
 		await page.route('**/api/stt/transcribe', async (r) => {
 			uploads++;
+			expect(r.request().postDataBuffer()?.toString()).toContain('sample-target');
+			await gate;
 			expect(r.request().postDataBuffer()?.length).toBeGreaterThan(100);
 			await r.fulfill({ json: { text: 'Привет', detectedLanguage: 'ru', durationMs: null } });
 		});
@@ -52,8 +56,13 @@ test.describe('New chat page', () => {
 		const stop = page.getByRole('button', { name: 'Stop dictation' });
 		await expect(stop).toBeInViewport();
 		await expect(page.locator('.mic-duration')).toHaveText('0:01');
-		await stop.click();
-		await expect(draft).toHaveValue('До Привет после');
+		await draft.press('Enter');
+		await draft.press('Enter');
+		await expect(page.getByRole('button', { name: 'Cancel transcription' })).toBeVisible();
+		await draft.fill('До после правки');
+		await draft.evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(0, 2));
+		release();
+		await expect(draft).toHaveValue('До Привет после правки');
 		await expect(draft).toBeFocused();
 		expect(uploads).toBe(1);
 	});
@@ -65,7 +74,9 @@ test.describe('New chat page', () => {
 		test('dictation follows server enablement ' + enabled, async ({ page }) => {
 			if (enabled)
 				await page.route('**/api/stt/settings', (route) =>
-					route.fulfill({ json: { enabled: true, maxDurationSeconds: 45 } })
+					route.fulfill({
+						json: { enabled: true, destination: 'sample-target', maxDurationSeconds: 45 }
+					})
 				);
 			const settings = page.waitForResponse((r) => r.url().endsWith('/api/stt/settings'));
 			await navigateTo(page, '/');

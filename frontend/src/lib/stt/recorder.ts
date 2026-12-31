@@ -111,7 +111,7 @@ export async function startRecording(
 		signal?.throwIfAborted();
 		source = audioContext.createMediaStreamSource(stream);
 		analyser = audioContext.createAnalyser();
-		analyser.fftSize = 64;
+		analyser.fftSize = 2048;
 		analyser.smoothingTimeConstant = 0.4;
 		source.connect(analyser);
 		recorder = new MediaRecorder(stream, { mimeType });

@@ -484,6 +484,7 @@ export interface AdminUpdateModelRequest {
 }
 
 export interface SpeechToTextConfig {
+	providerConnectionId?: string;
 	enabled?: boolean;
 	defaultProvider?: string;
 	defaultLanguage?: string;

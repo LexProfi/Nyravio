@@ -204,6 +204,11 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing && dictating) {
+			event.preventDefault();
+			if (sttStore.state === 'listening') void sttStore.stopAndTranscribe();
+			return;
+		}
 		if (event.key === 'Escape' && dictating) {
 			event.preventDefault();
 			event.stopPropagation();
@@ -384,10 +389,7 @@
 	}
 
 	async function send() {
-		if (sttStore.state === 'listening') {
-			await sttStore.stopAndTranscribe();
-			return;
-		}
+		if (dictating) return;
 		if (errorStore.isRateLimited) {
 			shakeSendButton();
 			return;

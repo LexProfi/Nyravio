@@ -25,7 +25,10 @@ import { registerSessionStore } from '#lib/session/registry.ts';
 
 export type SttState = 'requesting' | 'idle' | 'listening' | 'processing' | 'error';
 
-const SILENCE_THRESHOLD = 10;
+const INITIAL_WAIT_MS = 8000;
+let destination = '';
+let captureDestination = '';
+let receivedSignal = false;
 const SILENCE_DURATION_MS = 3000;
 const DURATION_UPDATE_INTERVAL = 1000;
 const MAX_DURATION_DEFAULT = 300;
@@ -62,7 +65,6 @@ function resetTimers() {
 	}
 	silenceStart = null;
 	silenceProgress = 0;
-	silenceData = null;
 }
 
 function clearErrorResetTimer() {
@@ -72,49 +74,39 @@ function clearErrorResetTimer() {
 	}
 }
 
-let silenceData: Uint8Array<ArrayBuffer> | null = null;
-
-function averageLevel(analyser: AnalyserNode): number {
-	if (!silenceData || silenceData.length !== analyser.frequencyBinCount) {
-		silenceData = new Uint8Array(analyser.frequencyBinCount);
-	}
-	analyser.getByteFrequencyData(silenceData);
-	let sum = 0;
-	for (let i = 0; i < silenceData.length; i++) {
-		sum += silenceData[i];
-	}
-	return sum / silenceData.length;
+function noSignal() {
+	cancel();
+	state = 'error';
+	errorMessage = 'No microphone signal. Check your input device and try again.';
+	scheduleErrorReset();
 }
 
 function startSilenceDetection(analyser: AnalyserNode) {
-	let receivedSignal = false;
+	// Measure waveform energy rather than averaging mostly empty frequency bins.
+	// A quiet, steady floor alone shouldn't open the gate.
+	const samples = new Float32Array(analyser.fftSize);
+	let floor = Infinity;
+	let hits = 0;
 	silenceTimer = setInterval(() => {
 		if (state !== 'listening') return;
-
-		const level = averageLevel(analyser);
-		if (level > 0) receivedSignal = true;
-		if (level < SILENCE_THRESHOLD) {
-			if (silenceStart === null) {
-				silenceStart = Date.now();
-			}
-			const elapsed = Date.now() - silenceStart;
-			silenceProgress = Math.min(elapsed / SILENCE_DURATION_MS, 1);
-
-			if (elapsed >= SILENCE_DURATION_MS) {
-				if (!receivedSignal) {
-					cancel();
-					state = 'error';
-					errorMessage = 'No microphone signal. Check your input device and try again.';
-					scheduleErrorReset();
-					return;
-				}
-				void stopAndTranscribe();
-			}
-		} else {
+		analyser.getFloatTimeDomainData(samples);
+		let energy = 0;
+		for (const sample of samples) energy += sample * sample;
+		const level = Math.sqrt(energy / samples.length);
+		floor = Math.min(floor, level);
+		if (level >= 0.015 || level >= Math.max(0.0015, floor * 2.5)) {
+			hits++;
+			if (hits >= 2) receivedSignal = true;
 			silenceStart = null;
 			silenceProgress = 0;
+		} else if (receivedSignal) {
+			silenceStart ??= Date.now();
+			const elapsed = Date.now() - silenceStart;
+			silenceProgress = Math.min(elapsed / SILENCE_DURATION_MS, 1);
+			if (elapsed >= SILENCE_DURATION_MS) void stopAndTranscribe();
 		}
-	}, 100);
+		if (!receivedSignal && Date.now() - recordingStartTime >= INITIAL_WAIT_MS) noSignal();
+	}, 50);
 }
 
 async function startListening(
@@ -123,6 +115,8 @@ async function startListening(
 ): Promise<void> {
 	if (state !== 'idle' && state !== 'error') return;
 	state = 'requesting';
+	receivedSignal = false;
+	captureDestination = destination;
 	const controller = new AbortController();
 	abortController = controller;
 
@@ -192,6 +186,11 @@ async function startListening(
 async function stopAndTranscribe(): Promise<void> {
 	if (state !== 'listening' || !recorderHandle || !abortController) return;
 
+	if (!receivedSignal) {
+		noSignal();
+		return;
+	}
+	const target = captureDestination;
 	// Immediately transition to prevent concurrent calls
 	state = 'processing';
 	resetTimers();
@@ -211,7 +210,7 @@ async function stopAndTranscribe(): Promise<void> {
 		recorderHandle = null;
 		analyserNode = null;
 		if (!blob.size) throw new Error('No audio recorded. Try again.');
-		const result = await transcribe(blob, undefined, controller.signal);
+		const result = await transcribe(blob, undefined, controller.signal, target);
 		if (controller.signal.aborted) return;
 		const text = result.text?.trim();
 		if (!text) throw new Error('No speech detected. Try again.');
@@ -286,18 +285,20 @@ async function refresh() {
 	try {
 		const settings = await api.get<{
 			enabled: boolean;
+			destination: string;
 			maxDurationSeconds: number;
 			allowedFormats?: string[];
 			callTimeoutSeconds?: number;
 		}>('/api/stt/settings');
 		if (current !== revision) return;
+		destination = settings.destination;
 		formats = settings.allowedFormats;
 		timeoutMs = Math.max(
 			TRANSCRIPTION_TIMEOUT_MS,
 			((settings.callTimeoutSeconds ?? 60) + 30) * 1000
 		);
 		limit =
-			settings.enabled === true && settings.maxDurationSeconds > 0
+			settings.enabled === true && destination && settings.maxDurationSeconds > 0
 				? settings.maxDurationSeconds
 				: null;
 	} catch {
@@ -306,6 +307,7 @@ async function refresh() {
 }
 function clearOnLogout(): void {
 	revision++;
+	destination = '';
 	limit = null;
 	cancel();
 	onTranscriptCallback = null;
