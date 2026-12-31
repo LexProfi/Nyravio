@@ -80,13 +80,25 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
         return PROVIDER_NAME;
     }
 
+    private static final Set<String> OPENAI_MODELS = Set.of("whisper-1", "gpt-transcribe",
+            "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "gpt-4o-mini-transcribe-2025-12-15",
+            "gpt-4o-transcribe-diarize");
+
     @Override
-    public boolean supports(String modelId) {
-        if (modelId == null) return false;
-        return modelId.startsWith("whisper")
-                || modelId.startsWith("gpt-4o-transcribe")
-                || modelId.startsWith("gpt-4o-mini-transcribe")
-                || modelId.equals("gpt-transcribe");
+    public boolean supports(String modelId, String endpoint) {
+        if (modelId == null || !modelId.matches("[a-zA-Z0-9._/-]{1,128}") || endpoint == null) return false;
+        try {
+            URI url = URI.create(endpoint);
+            if (url.getHost() == null || url.getRawQuery() != null || url.getRawUserInfo() != null
+                    || url.getRawFragment() != null || !Set.of("http", "https").contains(url.getScheme())) return false;
+            if (url.getHost().equalsIgnoreCase("api.openai.com")) {
+                return "https".equals(url.getScheme()) && OPENAI_MODELS.contains(modelId);
+            }
+            // Compatible servers can expose their own model identifiers.
+            return !modelId.startsWith("gpt-") || OPENAI_MODELS.contains(modelId);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
     @Override
@@ -107,6 +119,10 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
         String endpoint = resolveEndpoint(request.connection(), config,
                 allowPrivate);
 
+        if (!supports(model, endpoint)) {
+            throw new SpeechToTextException(SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
+                    "Check the transcription model and address");
+        }
         if ("api.openai.com".equalsIgnoreCase(URI.create(endpoint).getHost())
                 && request.audioData().length > 25_000_000) {
             throw new SpeechToTextException(SpeechToTextException.ErrorCode.AUDIO_TOO_LARGE,
@@ -172,7 +188,12 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
 
         String detectedLanguage = null;
         JsonNode langNode = root.get("language");
-        if (langNode != null && langNode.isString()) {
+        JsonNode languages = root.get("languages");
+        if (languages != null && languages.isArray() && !languages.isEmpty()) {
+            // The public field describes a single language. Do not guess for mixed speech.
+            JsonNode code = languages.size() == 1 ? languages.get(0).get("code") : null;
+            if (code != null && code.isString() && !code.asString().isBlank()) detectedLanguage = code.asString();
+        } else if (langNode != null && langNode.isString() && !langNode.asString().isBlank()) {
             detectedLanguage = langNode.asString();
         }
 
@@ -204,6 +225,13 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
                 "Content-Disposition: form-data; name=\"response_format\"")
                 .append(crlf).append(crlf);
         textParts.append(model.startsWith("gpt-") ? "json" : "verbose_json").append(crlf);
+
+        // Duration isn't known reliably before decoding. Auto is valid for short clips too.
+        if ("gpt-4o-transcribe-diarize".equals(model)) {
+            textParts.append("--").append(boundary).append(crlf)
+                    .append("Content-Disposition: form-data; name=\"chunking_strategy\"")
+                    .append(crlf).append(crlf).append("auto").append(crlf);
+        }
 
         // language field (optional)
         if (language != null && !language.isBlank()

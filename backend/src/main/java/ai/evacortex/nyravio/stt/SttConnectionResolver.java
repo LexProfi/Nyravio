@@ -17,7 +17,6 @@ package ai.evacortex.nyravio.stt;
 import ai.evacortex.nyravio.llm.ProviderCatalogueService;
 import ai.evacortex.nyravio.llm.ProviderConnection;
 import ai.evacortex.nyravio.llm.ProviderType;
-import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
@@ -31,29 +30,19 @@ public class SttConnectionResolver {
         this.catalogueService = catalogueService;
     }
 
-    public Optional<ProviderConnection> resolve(String providerName) {
-        List<ProviderConnection> catalogue = catalogueService.getCatalogue();
-
-        if ("openai".equals(providerName)) {
-            return catalogue.stream()
-                    .filter(ProviderConnection::enabled)
-                    .filter(c -> c.providerType()
-                            == ProviderType.OPENAI_COMPATIBLE)
-                    .findFirst();
+    public Optional<ProviderConnection> resolve(SpeechToTextConfig config) {
+        if (config.providerConnectionId().isBlank() || config.whisperEndpoint().isBlank()) {
+            return Optional.empty();
         }
-
-        return catalogue.stream()
+        // Indices identify catalogue entries, not positions. Replacing an address
+        // requires a new selection even when the index is unchanged.
+        var matches = catalogueService.getCatalogue().stream()
+                .filter(c -> Integer.toString(c.connectionIndex()).equals(config.providerConnectionId()))
+                .limit(2).toList();
+        if (matches.size() != 1) return Optional.empty();
+        return Optional.of(matches.getFirst())
                 .filter(ProviderConnection::enabled)
-                .filter(c -> hasTag(c, providerName))
-                .findFirst()
-                .or(() -> catalogue.stream()
-                        .filter(ProviderConnection::enabled)
-                        .filter(c -> c.providerType()
-                                == ProviderType.OPENAI_COMPATIBLE)
-                        .findFirst());
-    }
-
-    private static boolean hasTag(ProviderConnection c, String tag) {
-        return c.tags() != null && c.tags().contains(tag);
+                .filter(c -> c.providerType() == ProviderType.OPENAI_COMPATIBLE || c.providerType() == ProviderType.LOCAL)
+                .filter(c -> config.whisperEndpoint().equals(c.baseUrl()));
     }
 }

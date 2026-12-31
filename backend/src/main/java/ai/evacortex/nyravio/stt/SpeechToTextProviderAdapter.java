@@ -18,7 +18,7 @@ public interface SpeechToTextProviderAdapter {
 
     String providerName();
 
-    boolean supports(String modelId);
+    boolean supports(String modelId, String endpoint);
 
     SpeechToTextResult transcribe(SpeechToTextRequest request,
                                   SpeechToTextConfig config);
