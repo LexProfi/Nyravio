@@ -47,8 +47,21 @@ public class SpeechToTextService {
         return SpeechToTextConfig.resolve(adminConfigService);
     }
 
+    boolean available(SpeechToTextConfig config) {
+        return config.enabled() && resolveAdapter(config) != null
+                && connectionResolver.resolve(config).filter(c -> eligible(c, config)).isPresent();
+    }
+
+    private boolean eligible(ProviderConnection connection, SpeechToTextConfig config) {
+        return !Boolean.TRUE.equals(connection.managedCredential())
+                && connection.authStrategy() != ai.evacortex.nyravio.llm.AuthStrategy.MCP_OAUTH
+                && connection.allowsModel(config.whisperModel())
+                && (connection.authStrategy() == ai.evacortex.nyravio.llm.AuthStrategy.NONE
+                || connection.credential() != null && !connection.credential().isBlank());
+    }
+
     public TranscriptionResponse transcribe(MultipartFile audio,
-                                             String languageHint) {
+                                             String languageHint, String destination, String tenant) {
         SpeechToTextConfig config = SpeechToTextConfig.resolve(
                 adminConfigService);
 
@@ -63,7 +76,7 @@ public class SpeechToTextService {
         String effectiveLanguage = resolveLanguage(languageHint, config);
 
         SpeechToTextProviderAdapter adapter =
-                resolveAdapter(config.defaultProvider(), config.whisperModel());
+                resolveAdapter(config);
         if (adapter == null) {
             throw new SpeechToTextException(
                     SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
@@ -71,15 +84,19 @@ public class SpeechToTextService {
         }
 
         ProviderConnection connection = connectionResolver
-                .resolve(config.defaultProvider())
+                .resolve(config)
                 .orElseThrow(() -> new SpeechToTextException(
                         SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
                         "No provider connection available for "
                                 + "speech-to-text"));
 
-        if (Boolean.TRUE.equals(connection.managedCredential())) {
+        if (!eligible(connection, config)) {
             throw new SpeechToTextException(SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
-                    "Speech-to-text needs a separate connection without managed chat credentials");
+                    "Check the speech-to-text connection and allowed models");
+        }
+        if (!config.destination(tenant).equals(destination)) {
+            throw new SpeechToTextException(SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
+                    "Transcription destination changed. Reload before recording again.");
         }
         byte[] audioData;
         try {
@@ -98,9 +115,7 @@ public class SpeechToTextService {
 
         SpeechToTextResult result = adapter.transcribe(request, config);
 
-        log.info("Transcription completed: {} chars, language={}",
-                result.text() != null ? result.text().length() : 0,
-                result.detectedLanguage());
+        log.debug("Transcription completed");
 
         return new TranscriptionResponse(
                 result.text(),
@@ -125,27 +140,12 @@ public class SpeechToTextService {
         }
 
         String filename = audio.getOriginalFilename();
-        if (filename == null || !filename.contains(".")) {
-            String contentType = audio.getContentType();
-            if (contentType == null || !contentType.startsWith("audio/")) {
-                throw new SpeechToTextException(
-                        SpeechToTextException.ErrorCode.UNSUPPORTED_FORMAT,
-                        "Cannot determine audio format. Allowed: "
-                                + String.join(", ",
-                                        config.allowedFormats()));
-            }
-        } else {
-            String ext = filename
-                    .substring(filename.lastIndexOf('.') + 1)
-                    .toLowerCase(Locale.ROOT);
-            if (!config.allowedFormats().contains(ext)) {
-                throw new SpeechToTextException(
-                        SpeechToTextException.ErrorCode.UNSUPPORTED_FORMAT,
-                        "Unsupported audio format: " + ext
-                                + ". Allowed: "
-                                + String.join(", ",
-                                        config.allowedFormats()));
-            }
+        int dot = filename == null ? -1 : filename.lastIndexOf('.');
+        String ext = dot < 0 ? "" : filename.substring(dot + 1).toLowerCase(Locale.ROOT);
+        if (ext.isEmpty() || !SpeechToTextConfig.DEFAULT_ALLOWED_FORMATS.contains(ext)
+                || config.allowedFormats().stream().noneMatch(ext::equalsIgnoreCase)) {
+            throw new SpeechToTextException(SpeechToTextException.ErrorCode.UNSUPPORTED_FORMAT,
+                    "Unsupported audio format. Allowed: " + String.join(", ", config.allowedFormats()));
         }
     }
 
@@ -163,19 +163,9 @@ public class SpeechToTextService {
         return null;
     }
 
-    private SpeechToTextProviderAdapter resolveAdapter(
-            String providerName, String modelId) {
-        for (SpeechToTextProviderAdapter adapter : adapters) {
-            if (adapter.providerName().equals(providerName)
-                    && adapter.supports(modelId)) {
-                return adapter;
-            }
-        }
-        for (SpeechToTextProviderAdapter adapter : adapters) {
-            if (adapter.providerName().equals(providerName)) {
-                return adapter;
-            }
-        }
-        return null;
+    private SpeechToTextProviderAdapter resolveAdapter(SpeechToTextConfig config) {
+        return adapters.stream().filter(a -> a.providerName().equals(config.defaultProvider()))
+                .filter(a -> a.supports(config.whisperModel(), config.whisperEndpoint()))
+                .findFirst().orElse(null);
     }
 }

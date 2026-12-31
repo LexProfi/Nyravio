@@ -106,6 +106,50 @@ For literal examples, emit `<\antArtifact` and `<\/antArtifact>`. The stream
 decoder removes the escape in both ordinary text and artifact bodies.
 Markdown fences alone do not escape Canvas tags.
 
+## Dictate a draft
+
+Use HTTPS or localhost and allow microphone access in the browser. Select
+**Start dictation** and start speaking within eight seconds. **Stop dictation**
+or Enter finishes capture for review. Recording also ends after three seconds
+of quiet following speech or at the duration limit. The browser estimates
+activity from sound levels. Very quiet speech can be missed and loud noise
+can trigger recognition. Use **Discard recording** or Escape to cancel.
+A recording already submitted may still be processed.
+
+Keep editing while recognition runs. The transcript is inserted at the
+current caret or after a selection, preserving the surrounding text. Review
+and send it yourself. Leaving the draft cancels insertion.
+
+### Choose the audio destination
+
+In **Admin → Speech-to-Text**, choose an enabled OpenAI-compatible or local
+connection that implements the audio transcription endpoint. Verify the
+displayed address and enter an allowed model ID. Discovery suggestions
+are hints only. Managed chat credentials are unavailable for dictation.
+Cloud connections retain their private network restrictions.
+
+**Upgrading** requires an explicit selection and save before dictation can
+resume. Existing model IDs are retained. Configure any custom address as
+a connection. Changing its base URL requires reselecting it and saving.
+There is no automatic failover. If the destination changes during recording,
+reload and record again.
+
+API clients must send the connection index as a string in
+`providerConnectionId` and its exact base URL in `whisperEndpoint` when
+configuring transcription. Fetch `GET /api/stt/settings` before recording.
+Include the original `destination` value with `audio` in the multipart
+`POST /api/stt/transcribe`. Never substitute a new value for recorded audio.
+
+Enable a browser recording format such as WebM or MP4. Respect the
+[OpenAI upload limit](https://developers.openai.com/api/docs/guides/speech-to-text/).
+For new OpenAI configurations the suggested model is `gpt-transcribe`.
+It uses JSON and optional `languages[]`. The single detected language is
+omitted or null when unknown or ambiguous. Legacy Whisper uses verbose JSON
+and `language`. The legacy GPT-4o transcription models use JSON. Diarization
+uses automatic chunking and returns plain transcript text without speaker
+annotations. Review [model support](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)
+and the [February 26, 2027 retirements](https://developers.openai.com/api/docs/deprecations/).
+
 ## Streaming time limits
 
 Provider settings apply to each model turn. Use positive seconds. Missing or

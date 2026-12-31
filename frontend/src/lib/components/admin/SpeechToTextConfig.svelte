@@ -24,11 +24,12 @@
 
 	import { integer } from '#lib/admin/numbers.ts';
 	import { sttStore } from '#lib/stt/store.svelte.ts';
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
 	import { HttpError } from '#lib/api/types.ts';
-	import type { SpeechToTextConfig } from '#lib/admin/types.ts';
+	import { api } from '#lib/api/client.ts';
+	import type { ProviderConnectionResponse, SpeechToTextConfig } from '#lib/admin/types.ts';
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
 
@@ -41,7 +42,7 @@
 		maxDurationSeconds: 300,
 		maxFileSizeMb: 25,
 		allowedFormats: ['webm', 'mp3', 'wav', 'm4a', 'ogg', 'mp4', 'mpeg', 'mpga', 'flac'],
-		whisperModel: 'whisper-1',
+		whisperModel: '',
 		whisperEndpoint: '',
 		callTimeoutSeconds: 60
 	};
@@ -60,6 +61,85 @@
 	let whisperEndpoint = $state(DEFAULTS.whisperEndpoint!);
 	let callTimeoutSeconds = $state(String(DEFAULTS.callTimeoutSeconds));
 
+	let providers = $state<ProviderConnectionResponse[]>([]);
+	let providerConnectionId = $state('');
+	const selected = $derived(
+		providers.find(
+			(p) => String(p.connectionIndex) === providerConnectionId && whisperEndpoint === p.baseUrl
+		)
+	);
+	const official = $derived(selected && new URL(selected.baseUrl).hostname === 'api.openai.com');
+	const legacy = [
+		'whisper-1',
+		'gpt-4o-transcribe',
+		'gpt-4o-mini-transcribe',
+		'gpt-4o-mini-transcribe-2025-12-15',
+		'gpt-4o-transcribe-diarize'
+	];
+	let suggestions = $state<string[]>([]);
+	let discovery = $state('');
+	let request: AbortController | undefined;
+	let suggestedDefault = false;
+	function resetDiscovery() {
+		request?.abort();
+		suggestions = [];
+		discovery = '';
+	}
+	onDestroy(resetDiscovery);
+	function endpoint(url: string) {
+		const base = url.replace(/\/+$/, '');
+		return base.endsWith('/audio/transcriptions')
+			? base
+			: base + (base.endsWith('/v1') ? '' : '/v1') + '/audio/transcriptions';
+	}
+	function compatible(p: ProviderConnectionResponse) {
+		if (!['OPENAI_COMPATIBLE', 'LOCAL'].includes(p.providerType) || p.managedCredential)
+			return false;
+		try {
+			const u = new URL(p.baseUrl);
+			return (
+				['http:', 'https:'].includes(u.protocol) &&
+				!u.username &&
+				!u.password &&
+				!/[?#]/.test(p.baseUrl)
+			);
+		} catch {
+			return false;
+		}
+	}
+	function choose(id: string) {
+		resetDiscovery();
+		providerConnectionId = id;
+		const provider = providers.find((p) => String(p.connectionIndex) === id);
+		whisperEndpoint = provider?.baseUrl ?? '';
+		if (!whisperModel || suggestedDefault) {
+			suggestedDefault = !!provider && new URL(provider.baseUrl).hostname === 'api.openai.com';
+			whisperModel = suggestedDefault ? 'gpt-transcribe' : '';
+		}
+	}
+	async function discover() {
+		if (!selected) return;
+		resetDiscovery();
+		const current = (request = new AbortController());
+		discovery = 'Looking up model IDs…';
+		try {
+			const page = await api.get<{ status: string; items: { id: string }[] }>(
+				'/api/admin/llm-providers/' + selected.connectionIndex + '/models?ollama=false',
+				false,
+				current.signal
+			);
+			if (current.signal.aborted) return;
+			if (page.status !== 'OK') throw new Error();
+			suggestions = Array.from(
+				new Set(page.items.map((m) => m.id).filter((id) => /whisper|transcrib/i.test(id)))
+			);
+			discovery = suggestions.length
+				? 'Suggested IDs only. Confirm transcription support with your provider.'
+				: 'No transcription IDs found on this page. Enter a model ID manually.';
+		} catch {
+			if (!current.signal.aborted) discovery = 'Discovery unavailable. Enter a model ID manually.';
+		}
+	}
 	let serverSnapshot = $state('');
 
 	const currentSnapshot = $derived(
@@ -72,6 +152,7 @@
 			allowedFormatsText,
 			whisperModel,
 			whisperEndpoint,
+			providerConnectionId,
 			callTimeoutSeconds: String(callTimeoutSeconds)
 		})
 	);
@@ -87,6 +168,7 @@
 		loading = true;
 		loadError = '';
 		try {
+			providers = (await adminApi.listLlmProviders()).filter(compatible);
 			const entry = await adminApi.getConfig<SpeechToTextConfig>(CONFIG_KEY);
 			version = entry.version ?? 'absent';
 			applyValues(entry.value);
@@ -102,6 +184,9 @@
 	}
 
 	function applyValues(cfg: SpeechToTextConfig, updateSnapshot = true) {
+		resetDiscovery();
+		suggestedDefault = false;
+		providerConnectionId = cfg.providerConnectionId ?? '';
 		enabled = cfg.enabled ?? DEFAULTS.enabled!;
 		defaultProvider = cfg.defaultProvider ?? DEFAULTS.defaultProvider!;
 		defaultLanguage = cfg.defaultLanguage ?? DEFAULTS.defaultLanguage!;
@@ -121,6 +206,7 @@
 				allowedFormatsText,
 				whisperModel,
 				whisperEndpoint,
+				providerConnectionId,
 				callTimeoutSeconds
 			});
 		}
@@ -134,7 +220,21 @@
 		if (!isDirty || saving) return;
 		saving = true;
 		try {
+			if (enabled && !selected?.enabled)
+				throw new Error('Choose an active transcription connection.');
+			if (enabled && !whisperModel.trim()) throw new Error('Enter a transcription model.');
+			if (enabled && official && !['gpt-transcribe', ...legacy].includes(whisperModel.trim()))
+				throw new Error('Choose a supported OpenAI transcription model.');
+			if (
+				enabled &&
+				selected?.allowedModels?.length &&
+				!selected.allowedModels.includes(whisperModel.trim())
+			)
+				throw new Error('This model is not allowed on the selected connection.');
+			if (!/^(auto|[a-z]{2})$/i.test(defaultLanguage.trim() || 'auto'))
+				throw new Error('Use a two-letter language code or auto.');
 			const formats = allowedFormatsText
+				.toLowerCase()
 				.split(',')
 				.map((s) => s.trim())
 				.filter((s) => s.length > 0);
@@ -142,12 +242,13 @@
 			const value: SpeechToTextConfig = {
 				enabled,
 				defaultProvider: defaultProvider.trim() || DEFAULTS.defaultProvider,
-				defaultLanguage: defaultLanguage.trim() || DEFAULTS.defaultLanguage,
+				defaultLanguage: defaultLanguage.trim().toLowerCase() || DEFAULTS.defaultLanguage,
 				maxDurationSeconds: integer(maxDurationSeconds, 1, 600),
 				maxFileSizeMb: integer(maxFileSizeMb, 1, 100),
 				allowedFormats: formats.length > 0 ? formats : DEFAULTS.allowedFormats,
 				whisperModel: whisperModel.trim() || DEFAULTS.whisperModel,
 				whisperEndpoint: whisperEndpoint.trim(),
+				providerConnectionId,
 				callTimeoutSeconds: integer(callTimeoutSeconds, 1, 300)
 			};
 
@@ -192,20 +293,37 @@
 						<input type="checkbox" bind:checked={enabled} />
 						<span class="toggle-text">Speech-to-text enabled</span>
 					</label>
-					<p class="form-hint">
-						Allow users to dictate messages via microphone. Requires an OpenAI-compatible Whisper
-						endpoint.
-					</p>
+					<p class="form-hint">Dictation uploads audio only to the connection selected below.</p>
 				</div>
-
 				<div class="form-row">
-					<label class="form-label" for="stt-provider">Default provider</label>
-					<select id="stt-provider" class="form-input" bind:value={defaultProvider}>
-						<option value="openai">OpenAI (Whisper)</option>
+					<label class="form-label" for="stt-provider">Transcription connection</label>
+					<select
+						id="stt-provider"
+						class="form-input"
+						value={selected ? providerConnectionId : ''}
+						onchange={(e) => choose(e.currentTarget.value)}
+					>
+						<option value="">Choose a connection</option>
+						{#each providers as provider (provider.connectionIndex)}
+							<option value={String(provider.connectionIndex)} disabled={!provider.enabled}
+								>{provider.connectionName || new URL(provider.baseUrl).host} · #{provider.connectionIndex}{provider.enabled
+									? ''
+									: ' (disabled)'}</option
+							>
+						{/each}
 					</select>
-					<p class="form-hint">Provider used for audio transcription.</p>
+					{#if selected}
+						<p class="form-hint" style="overflow-wrap:anywhere">
+							Audio destination · {endpoint(selected.baseUrl)}
+						</p>
+					{/if}
+					{#if !selected?.enabled}
+						<p class="form-hint">
+							Dictation is unavailable until you select an active OpenAI-compatible connection and
+							save.
+						</p>
+					{/if}
 				</div>
-
 				<div class="form-row">
 					<label class="form-label" for="stt-language">Default language</label>
 					<input
@@ -269,32 +387,32 @@
 				<h4 class="form-section-title">Provider settings</h4>
 
 				<div class="form-row">
-					<label class="form-label" for="stt-model">Whisper model</label>
+					<label class="form-label" for="stt-model">Transcription model</label>
 					<input
 						id="stt-model"
 						class="form-input"
 						type="text"
-						placeholder="whisper-1"
+						placeholder={official ? 'gpt-transcribe' : 'Model ID from your server'}
+						list="stt-models"
+						oninput={() => (suggestedDefault = false)}
 						bind:value={whisperModel}
 					/>
-					<p class="form-hint">Model identifier sent to the transcription API.</p>
+					<datalist id="stt-models"
+						>{#each official ? ['gpt-transcribe', ...legacy] : suggestions as id (id)}<option
+								value={id}
+							></option>{/each}</datalist
+					>
+					{#if official}
+						{#if legacy.includes(whisperModel.trim())}<p class="form-hint">
+								OpenAI retires this model on February 26, 2027. Consider gpt-transcribe.
+							</p>{/if}
+					{:else if selected?.enabled}
+						<Button variant="secondary" size="sm" onclick={discover}>Find model IDs</Button>
+						<p class="form-hint" role="status">
+							{discovery || 'Use a server that supports OpenAI-compatible audio transcription.'}
+						</p>
+					{/if}
 				</div>
-
-				<div class="form-row">
-					<label class="form-label" for="stt-endpoint">Custom whisper endpoint</label>
-					<input
-						id="stt-endpoint"
-						class="form-input"
-						type="text"
-						placeholder="https://your-whisper-server.example.com"
-						bind:value={whisperEndpoint}
-					/>
-					<p class="form-hint">
-						Override the transcription endpoint. Leave empty to use the provider connection's base
-						URL.
-					</p>
-				</div>
-
 				<div class="form-row">
 					<label class="form-label" for="stt-timeout">Call timeout (seconds)</label>
 					<input

@@ -32,7 +32,8 @@ public record SpeechToTextConfig(
         List<String> allowedFormats,
         String whisperModel,
         String whisperEndpoint,
-        int callTimeoutSeconds
+        int callTimeoutSeconds,
+        String providerConnectionId
 ) {
 
     private static final Logger log =
@@ -80,16 +81,23 @@ public record SpeechToTextConfig(
                             DEFAULT_MAX_FILE_SIZE_MB),
                     stringListOr(config, FIELD_ALLOWED_FORMATS,
                             DEFAULT_ALLOWED_FORMATS),
-                    textOr(config, FIELD_WHISPER_MODEL, DEFAULT_WHISPER_MODEL),
+                    textOr(config, FIELD_WHISPER_MODEL, defaultModel(config)),
                     textOr(config, FIELD_WHISPER_ENDPOINT,
                             DEFAULT_WHISPER_ENDPOINT),
                     intOr(config, FIELD_CALL_TIMEOUT_SECONDS,
-                            DEFAULT_CALL_TIMEOUT_SECONDS));
+                            DEFAULT_CALL_TIMEOUT_SECONDS),
+                    textOr(config, "providerConnectionId", ""));
         } catch (Exception e) {
             log.warn("Failed to resolve speech-to-text config, "
                     + "using defaults: {}", e.getMessage());
             return defaults();
         }
+    }
+
+    private static String defaultModel(JsonNode config) {
+        if (textOr(config, "providerConnectionId", "").isEmpty()) return DEFAULT_WHISPER_MODEL;
+        var endpoint = java.net.URI.create(textOr(config, FIELD_WHISPER_ENDPOINT, ""));
+        return "api.openai.com".equalsIgnoreCase(endpoint.getHost()) ? "gpt-transcribe" : "";
     }
 
     public static SpeechToTextConfig defaults() {
@@ -102,7 +110,19 @@ public record SpeechToTextConfig(
                 DEFAULT_ALLOWED_FORMATS,
                 DEFAULT_WHISPER_MODEL,
                 DEFAULT_WHISPER_ENDPOINT,
-                DEFAULT_CALL_TIMEOUT_SECONDS);
+                DEFAULT_CALL_TIMEOUT_SECONDS, "");
+    }
+
+    // This is an equality check for a previously displayed configuration,
+    // never a substitute for current tenant and model authorization.
+    String destination(String tenant) {
+        String identity = String.join("\n", tenant, providerConnectionId, whisperEndpoint, whisperModel);
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(digest.digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static boolean booleanOr(JsonNode node, String field,

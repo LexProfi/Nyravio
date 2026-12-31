@@ -14,7 +14,7 @@
  -->
 <script lang="ts">
 	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import {
 		draftKey,
 		flushDraft,
@@ -204,6 +204,17 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing && dictating) {
+			event.preventDefault();
+			if (sttStore.state === 'listening') void sttStore.stopAndTranscribe();
+			return;
+		}
+		if (event.key === 'Escape' && dictating) {
+			event.preventDefault();
+			event.stopPropagation();
+			sttStore.cancel();
+			return;
+		}
 		if (event.key === 'Escape' && oncanceledit && !composing) {
 			event.preventDefault();
 			event.stopPropagation();
@@ -378,6 +389,7 @@
 	}
 
 	async function send() {
+		if (dictating) return;
 		if (errorStore.isRateLimited) {
 			shakeSendButton();
 			return;
@@ -432,16 +444,30 @@
 		}
 	}
 
-	function handleTranscript(text: string) {
-		if (value && !value.endsWith(' ') && !value.endsWith('\n')) {
-			value += ' ';
-		}
-		value += text;
-		textarea?.focus();
+	async function handleTranscript(text: string) {
+		if (disposed || !textarea) return;
+		autocompleteStore.dismissCompletion();
+		const position = textarea.selectionEnd;
+		const before = value.slice(0, position);
+		const after = value.slice(position);
+		const leading = before && !/[\s([{«]$/u.test(before) && !/^[.,!?;:]/u.test(text) ? ' ' : '';
+		const trailing = after && !/^[\s.,!?;:)\]}»]/u.test(after) ? ' ' : '';
+		const inserted = before + leading + text;
+		value = inserted + trailing + after;
+		await tick();
+		if (disposed || !textarea) return;
+		textarea.focus();
+		textarea.setSelectionRange(inserted.length, inserted.length);
 	}
 
+	const dictating = $derived(
+		sttStore.state === 'requesting' ||
+			sttStore.state === 'listening' ||
+			sttStore.state === 'processing'
+	);
 	const canSend = $derived(
-		(value.trim().length > 0 || (!oncanceledit && uploadStore.getReadyFileIds().length > 0)) &&
+		!dictating &&
+			(value.trim().length > 0 || (!oncanceledit && uploadStore.getReadyFileIds().length > 0)) &&
 			!isStreaming &&
 			!sendBlocked &&
 			!disabled &&

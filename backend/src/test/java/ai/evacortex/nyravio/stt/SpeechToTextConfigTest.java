@@ -33,6 +33,17 @@ class SpeechToTextConfigTest {
     private AdminConfigService adminConfigService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    @Test
+    void defaultsOnlyNewOfficialBindingsAndPreservesExplicitChoices() {
+        var config = objectMapper.createObjectNode().put("providerConnectionId", "0")
+                .put("whisperEndpoint", "https://api.openai.com/v1");
+        when(adminConfigService.read(SpeechToTextConfig.CONFIG_KEY)).thenReturn(Optional.of(config));
+        assertThat(SpeechToTextConfig.resolve(adminConfigService).whisperModel()).isEqualTo("gpt-transcribe");
+        config.put("whisperEndpoint", "http://local:8080");
+        assertThat(SpeechToTextConfig.resolve(adminConfigService).whisperModel()).isEmpty();
+        config.put("whisperEndpoint", "https://api.openai.com").put("whisperModel", "whisper-1");
+        assertThat(SpeechToTextConfig.resolve(adminConfigService).whisperModel()).isEqualTo("whisper-1");
+    }
 
     @Test
     void defaultsWhenNoAdminConfig() {

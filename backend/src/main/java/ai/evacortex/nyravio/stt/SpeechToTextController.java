@@ -37,9 +37,13 @@ public class SpeechToTextController {
 
     @org.springframework.web.bind.annotation.GetMapping("/settings")
     public java.util.Map<String, Object> settings(HttpServletRequest request) {
-        requireClaims(request);
+        var claims = requireClaims(request);
         var settings = speechToTextService.settings();
-        return java.util.Map.of("enabled", settings.enabled(), "maxDurationSeconds", settings.maxDurationSeconds());
+        return java.util.Map.of("enabled", speechToTextService.available(settings),
+                "destination", settings.destination(claims.tenantId()),
+                "maxDurationSeconds", settings.maxDurationSeconds(),
+                "allowedFormats", settings.allowedFormats(),
+                "callTimeoutSeconds", settings.callTimeoutSeconds());
     }
 
     @PostMapping(value = "/transcribe",
@@ -48,10 +52,11 @@ public class SpeechToTextController {
             @RequestParam("audio") MultipartFile audio,
             @RequestParam(value = "language", required = false)
                     String language,
+            @RequestParam("destination") String destination,
             HttpServletRequest request) {
-        requireClaims(request);
+        var claims = requireClaims(request);
         TranscriptionResponse response =
-                speechToTextService.transcribe(audio, language);
+                speechToTextService.transcribe(audio, language, destination, claims.tenantId());
         return ResponseEntity.ok(response);
     }
 

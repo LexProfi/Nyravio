@@ -32,10 +32,14 @@ export class RecorderError extends Error {
 	}
 }
 
-function selectMimeType(): string {
+function selectMimeType(formats?: string[]): string {
 	const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
 	for (const mime of candidates) {
-		if (MediaRecorder.isTypeSupported(mime)) {
+		const ext = mime.split(';')[0]!.slice(6);
+		if (
+			(!formats || formats.some((f) => f.toLowerCase() === ext)) &&
+			MediaRecorder.isTypeSupported(mime)
+		) {
 			return mime;
 		}
 	}
@@ -52,12 +56,17 @@ export function isRecordingSupported(): boolean {
 
 export async function startRecording(
 	maxDurationSeconds: number,
-	onMaxDuration?: () => void
+	onMaxDuration?: () => void,
+	signal?: AbortSignal,
+	formats?: string[],
+	onInterrupted?: () => void
 ): Promise<RecorderHandle> {
 	if (!isRecordingSupported()) {
 		throw new RecorderError('NOT_SUPPORTED', 'Audio recording is not supported in this browser');
 	}
 
+	const mimeType = selectMimeType(formats);
+	if (!mimeType) throw new RecorderError('NOT_SUPPORTED', 'No supported recording format');
 	let stream: MediaStream;
 	try {
 		stream = await navigator.mediaDevices.getUserMedia({
@@ -79,22 +88,39 @@ export async function startRecording(
 		throw new RecorderError('RECORDER_ERROR', 'Failed to access microphone');
 	}
 
-	const audioContext = new AudioContext();
-	if (audioContext.state === 'suspended') {
-		await audioContext.resume();
+	let audioContext: AudioContext | undefined;
+	let source: MediaStreamAudioSourceNode | undefined;
+	let analyser: AnalyserNode;
+	let recorder: MediaRecorder;
+	let cleaned = false;
+	let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
+	function cleanup() {
+		if (cleaned) return;
+		cleaned = true;
+		signal?.removeEventListener('abort', cleanup);
+		if (maxDurationTimer) clearTimeout(maxDurationTimer);
+		for (const track of stream.getTracks()) track.stop();
+		source?.disconnect();
+		void audioContext?.close().catch(() => {});
 	}
-	const source = audioContext.createMediaStreamSource(stream);
-	const analyser = audioContext.createAnalyser();
-	analyser.fftSize = 64;
-	analyser.smoothingTimeConstant = 0.4;
-	source.connect(analyser);
-
-	const mimeType = selectMimeType();
-	const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-
+	try {
+		signal?.throwIfAborted();
+		signal?.addEventListener('abort', cleanup, { once: true });
+		audioContext = new AudioContext();
+		if (audioContext.state === 'suspended') await audioContext.resume();
+		signal?.throwIfAborted();
+		source = audioContext.createMediaStreamSource(stream);
+		analyser = audioContext.createAnalyser();
+		analyser.fftSize = 2048;
+		analyser.smoothingTimeConstant = 0.4;
+		source.connect(analyser);
+		recorder = new MediaRecorder(stream, { mimeType });
+	} catch (error) {
+		cleanup();
+		throw error;
+	}
 	const chunks: Blob[] = [];
 	let state: RecorderState = 'recording';
-	let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
 	let pendingStopReject: ((reason: Error) => void) | null = null;
 	let pendingStopPromise: Promise<Blob> | null = null;
 
@@ -104,7 +130,24 @@ export async function startRecording(
 		}
 	};
 
-	recorder.start(250);
+	function interrupt() {
+		if (cleaned || state === 'idle') return;
+		state = 'idle';
+		recorder.onstop = null;
+		cleanup();
+		pendingStopReject?.(new Error('Recording interrupted.'));
+		onInterrupted?.();
+	}
+	recorder.onerror = interrupt;
+	recorder.onstop = interrupt;
+	for (const track of stream.getAudioTracks())
+		track.addEventListener('ended', interrupt, { once: true });
+	try {
+		recorder.start(250);
+	} catch (error) {
+		cleanup();
+		throw error;
+	}
 
 	if (maxDurationSeconds > 0) {
 		maxDurationTimer = setTimeout(() => {
@@ -112,18 +155,6 @@ export async function startRecording(
 				onMaxDuration?.();
 			}
 		}, maxDurationSeconds * 1000);
-	}
-
-	function cleanup() {
-		if (maxDurationTimer) {
-			clearTimeout(maxDurationTimer);
-			maxDurationTimer = null;
-		}
-		for (const track of stream.getTracks()) {
-			track.stop();
-		}
-		source.disconnect();
-		void audioContext.close();
 	}
 
 	return {

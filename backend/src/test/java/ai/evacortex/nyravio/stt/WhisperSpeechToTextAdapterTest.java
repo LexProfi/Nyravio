@@ -46,6 +46,47 @@ import tools.jackson.databind.ObjectMapper;
 @SuppressWarnings("unchecked")
 @ExtendWith(MockitoExtension.class)
 class WhisperSpeechToTextAdapterTest {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "whisper-1,verbose_json,language", "gpt-4o-transcribe,json,language",
+            "gpt-4o-mini-transcribe,json,language", "gpt-transcribe,json,languages[]",
+            "gpt-4o-mini-transcribe-2025-12-15,json,language", "gpt-4o-transcribe-diarize,json,language"
+    })
+    void sendsModelSpecificDictationForm(String model, String format, String languageField) throws Exception {
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.body()).thenReturn("{\"text\":\"Привет\"}");
+        var request = org.mockito.ArgumentCaptor.forClass(HttpRequest.class);
+        doReturn(response).when(transport).sendBounded(request.capture(), any(), anyInt(), eq(false));
+        var config = new SpeechToTextConfig(true, "openai", "ru", 60, 25, List.of("mp4"),
+                model, "https://api.openai.com/v1/", 60, "0");
+        var audio = new SpeechToTextRequest(new byte[]{1}, "voice.mp4", "audio/mp4;codecs=mp4a.40.2",
+                "RU", dummyConnection());
+        assertThat(adapter.transcribe(audio, config).text()).isEqualTo("Привет");
+        assertThat(request.getValue().uri().getPath()).isEqualTo("/v1/audio/transcriptions");
+        var bytes = HttpResponse.BodySubscribers.ofByteArray();
+        request.getValue().bodyPublisher().orElseThrow().subscribe(new java.util.concurrent.Flow.Subscriber<>() {
+            public void onSubscribe(java.util.concurrent.Flow.Subscription s) { bytes.onSubscribe(s); }
+            public void onNext(java.nio.ByteBuffer buffer) { bytes.onNext(List.of(buffer)); }
+            public void onError(Throwable t) { bytes.onError(t); }
+            public void onComplete() { bytes.onComplete(); }
+        });
+        String body = new String(bytes.getBody().toCompletableFuture().get(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(body.contains("name=\"chunking_strategy\"\r\n\r\nauto")).isEqualTo(model.endsWith("-diarize"));
+        assertThat(body).contains("name=\"response_format\"\r\n\r\n" + format,
+                "name=\"" + languageField + "\"\r\n\r\nru", "Content-Type: audio/mp4\r\n")
+                .doesNotContain("name=\"" + (languageField.equals("language") ? "languages[]" : "language") + "\"");
+    }
+
+    @Test
+    void neverForwardsConnectionCredentialsToAnotherOrigin() {
+        var cfg = new SpeechToTextConfig(true, "openai", "auto", 60, 25,
+                List.of("webm"), "whisper-1", "https://other.example.org", 60, "0");
+        assertThatThrownBy(() -> adapter.transcribe(dummyRequest(), cfg))
+                .isInstanceOf(SpeechToTextException.class);
+        org.mockito.Mockito.verifyNoInteractions(transport);
+    }
+
 
     @Mock
     private SsrfSafeTransport transport;
@@ -83,14 +124,24 @@ class WhisperSpeechToTextAdapterTest {
 
     @Test
     void supportsTranscriptionModels() {
-        assertThat(adapter.supports("whisper-1")).isTrue();
-        assertThat(adapter.supports("whisper-large-v3")).isTrue();
-        assertThat(adapter.supports("gpt-transcribe")).isTrue();
-        assertThat(adapter.supports("gpt-4o-transcribe")).isTrue();
-        assertThat(adapter.supports("gpt-4o-mini-transcribe")).isTrue();
-        assertThat(adapter.supports("gpt-4o")).isFalse();
-        assertThat(adapter.supports("gpt-4")).isFalse();
-        assertThat(adapter.supports(null)).isFalse();
+        assertThat(adapter.supports("whisper-1", "https://api.openai.com")).isTrue();
+        assertThat(adapter.supports("whisper-large-v3", "https://local.example.com")).isTrue();
+        assertThat(adapter.supports("gpt-transcribe", "https://api.openai.com")).isTrue();
+        assertThat(adapter.supports("gpt-4o-transcribe", "https://api.openai.com")).isTrue();
+        assertThat(adapter.supports("gpt-4o-mini-transcribe", "https://api.openai.com")).isTrue();
+        assertThat(adapter.supports("gpt-4o", "https://api.openai.com")).isFalse();
+        assertThat(adapter.supports("gpt-4", "https://api.openai.com")).isFalse();
+        assertThat(adapter.supports(null, "https://api.openai.com")).isFalse();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"[]", "[{\"code\":\"ru\"},{\"code\":\"en\"}]"})
+    void doesNotInventOneLanguage(String languages) throws Exception {
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.body()).thenReturn("{\"text\":\"Hello Привет\",\"languages\":" + languages + "}");
+        doReturn(response).when(transport).sendBounded(any(), any(), anyInt(), eq(false));
+        assertThat(adapter.transcribe(dummyRequest(), defaultConfig()).detectedLanguage()).isNull();
     }
 
     @Test
@@ -149,8 +200,6 @@ class WhisperSpeechToTextAdapterTest {
     void serverErrorThrowsTranscriptionFailed() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(500);
-        when(mockResponse.body()).thenReturn(
-                "{\"error\":{\"message\":\"Internal error\"}}");
         doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt(), anyBoolean());
 
         assertThatThrownBy(() -> adapter.transcribe(
@@ -160,6 +209,7 @@ class WhisperSpeechToTextAdapterTest {
                         ((SpeechToTextException) ex).errorCode())
                         .isEqualTo(SpeechToTextException.ErrorCode
                                 .TRANSCRIPTION_FAILED));
+        verify(mockResponse, org.mockito.Mockito.never()).body();
     }
 
     @Test

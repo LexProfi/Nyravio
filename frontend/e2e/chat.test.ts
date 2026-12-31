@@ -16,6 +16,62 @@ import { expect, test } from '@playwright/test';
 import { mockAuthenticatedApi, navigateTo, navigateToThread } from './helpers';
 
 test.describe('New chat page', () => {
+	test('dictation preserves a draft at the caret and can be discarded on mobile', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 360, height: 800 });
+		await page.addInitScript(() => {
+			navigator.mediaDevices.getUserMedia = async () => {
+				const audio = new AudioContext();
+				const stream = audio.createMediaStreamDestination();
+				const tone = audio.createOscillator();
+				tone.connect(stream);
+				tone.start();
+				return stream.stream;
+			};
+		});
+		await page.route('**/api/stt/settings', (r) =>
+			r.fulfill({ json: { enabled: true, destination: 'sample-target', maxDurationSeconds: 60 } })
+		);
+		let uploads = 0;
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		await page.route('**/api/stt/transcribe', async (r) => {
+			uploads++;
+			expect(r.request().postDataBuffer()?.toString()).toContain('sample-target');
+			if (uploads === 2) await gate;
+			expect(r.request().postDataBuffer()?.length).toBeGreaterThan(100);
+			await r.fulfill({ json: { text: 'Привет', detectedLanguage: 'ru', durationMs: null } });
+		});
+		await navigateTo(page, '/');
+		const draft = page.getByLabel('Message input', { exact: true });
+		await draft.fill('До после');
+		await draft.evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(3, 3));
+		const start = page.getByRole('button', { name: 'Start dictation' });
+		await start.click();
+		await page.getByRole('button', { name: 'Discard recording' }).click();
+		await expect(draft).toHaveValue('До после');
+		expect(uploads).toBe(0);
+		await start.click();
+		const stop = page.getByRole('button', { name: 'Stop dictation' });
+		await expect(stop).toBeInViewport();
+		await expect(page.locator('.mic-duration')).toHaveText('0:01');
+		await stop.click();
+		await expect(draft).toHaveValue('До Привет после');
+		await expect(draft).toBeFocused();
+		expect(uploads).toBe(1);
+		await start.click();
+		await expect(page.locator('.mic-duration')).toHaveText('0:01');
+		await draft.press('Enter');
+		await draft.press('Enter');
+		await expect(page.getByRole('button', { name: 'Cancel transcription' })).toBeVisible();
+		await draft.fill('До после правки');
+		await draft.evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(0, 2));
+		release();
+		await expect(draft).toHaveValue('До Привет после правки');
+		await expect(draft).toBeFocused();
+		expect(uploads).toBe(2);
+	});
 	test.beforeEach(async ({ page }) => {
 		await mockAuthenticatedApi(page);
 	});
@@ -24,7 +80,9 @@ test.describe('New chat page', () => {
 		test('dictation follows server enablement ' + enabled, async ({ page }) => {
 			if (enabled)
 				await page.route('**/api/stt/settings', (route) =>
-					route.fulfill({ json: { enabled: true, maxDurationSeconds: 45 } })
+					route.fulfill({
+						json: { enabled: true, destination: 'sample-target', maxDurationSeconds: 45 }
+					})
 				);
 			const settings = page.waitForResponse((r) => r.url().endsWith('/api/stt/settings'));
 			await navigateTo(page, '/');

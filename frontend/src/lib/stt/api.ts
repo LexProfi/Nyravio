@@ -24,7 +24,8 @@ export interface TranscriptionResponse {
 export async function transcribe(
 	audioBlob: Blob,
 	language?: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	destination?: string
 ): Promise<TranscriptionResponse> {
 	const formData = new FormData();
 
@@ -33,6 +34,7 @@ export async function transcribe(
 		type: audioBlob.type
 	});
 	formData.append('audio', file);
+	if (destination) formData.append('destination', destination);
 
 	if (language && language !== 'auto') {
 		formData.append('language', language);
