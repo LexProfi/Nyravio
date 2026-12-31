@@ -35,9 +35,69 @@ public final class ResponseAccumulator {
 
     ResponseProvenance.Snapshot provenance() { return provenance; }
     private String resolvedModelId;
+    private Integer window;
+    private final ai.evacortex.nyravio.model.ModelCapacity capacity;
+
+    public ResponseAccumulator() { this(null); }
+
+    ResponseAccumulator(ai.evacortex.nyravio.model.ModelCapacity capacity) {
+        this.capacity = capacity;
+    }
+
+    record Counts(Integer promptTokens, Integer completionTokens, Integer reasoningTokens,
+                  Integer cacheReadTokens, Integer cacheWriteTokens) {
+        Counts(StreamEvent.UsageReport report) {
+            this(report.inputTokens(), report.outputTokens(), report.reasoningTokens(),
+                    report.cacheReadTokens(), report.cacheWriteTokens());
+        }
+    }
+
+    private StreamEvent.UsageReport progress;
+    private int activeCall = -1;
+    private StreamEvent.UsageReport measured;
+
+    synchronized void beginCall(int index) {
+        if (index > activeCall) {
+            activeCall = index;
+            measured = null;
+        }
+    }
+
+    synchronized void measure(StreamEvent.UsageReport report) {
+        if (report.callIndex() == activeCall) measured = report;
+    }
+
+    private final List<Invocation> calls = new ArrayList<>();
+    private boolean callsLimited;
+    record Invocation(Integer index, String modelId, Integer window, Counts counts) {}
+
+    record Measurements(Counts last, Counts totals, Integer callIndex, String modelId, Integer window,
+                        boolean interrupted, boolean lastInputConfirmed, java.util.Set<Counter> missing,
+                        List<Invocation> calls, boolean callsLimited) {}
+
+    String withUsage(String metadata, boolean interrupted) {
+        return withUsage(metadata, interrupted, false);
+    }
+
+    String sealUsage(String metadata) {
+        return withUsage(metadata, true, true);
+    }
+
+    private synchronized String withUsage(String metadata, boolean interrupted, boolean sealing) {
+        var latest = interrupted && progress != null ? progress : lastCall;
+        if (interrupted && measured != null && (lastCall == null || lastCall.callIndex() == null
+                || activeCall > lastCall.callIndex())) latest = measured;
+        if (latest == null) return metadata;
+        var totals = latest == lastCall ? usageReport : mergeUsage(usageReport, latest);
+        return ResponseProvenance.withUsage(metadata, new Measurements(new Counts(latest),
+                new Counts(totals), latest.callIndex(), resolvedModelId, window, interrupted,
+                sealing && latest.inputTokens() != null && Integer.valueOf(activeCall).equals(latest.callIndex()),
+                missing, calls, callsLimited));
+    }
+
     private volatile String agentLastParentId;
 
-    public void observe(StreamEvent event) {
+    public synchronized void observe(StreamEvent event) {
         switch (event) {
             case StreamEvent.ProvenanceEvent proof -> provenance = proof.snapshot();
             case StreamEvent.ContentDelta delta -> {
@@ -48,9 +108,24 @@ public final class ResponseAccumulator {
             }
             case StreamEvent.ArtifactEvent artifact ->
                     accumulateArtifact(artifact);
+            case StreamEvent.UsageProgress update -> {
+                if (lastCall == null || lastCall.callIndex() == null || update.report().callIndex() > lastCall.callIndex()) {
+                    progress = update.report();
+                }
+            }
             case StreamEvent.UsageReport report -> {
                 if (lastCall != null && lastCall.callIndex() != null && report.callIndex() != null
                         && report.callIndex() <= lastCall.callIndex()) return;
+                int previous = lastCall == null || lastCall.callIndex() == null ? -1 : lastCall.callIndex();
+                if (report.callIndex() != null && report.callIndex() > previous + 1) {
+                    missing.addAll(java.util.EnumSet.allOf(Counter.class));
+                }
+                progress = null;
+                if (calls.size() < ResponseProvenance.MAX_ROUNDS) {
+                    calls.add(new Invocation(report.callIndex(), resolvedModelId, window, new Counts(report)));
+                } else {
+                    callsLimited = true;
+                }
                 lastCall = report;
                 if (report.inputTokens() == null) missing.add(Counter.INPUT);
                 if (report.outputTokens() == null) missing.add(Counter.OUTPUT);
@@ -68,6 +143,10 @@ public final class ResponseAccumulator {
             case StreamEvent.ValidatedAuxEvent validated -> {
                 if (validated.request() != null) {
                     var request = validated.request();
+                    String registered = request.auxiliaryFields() == null ? null
+                            : request.auxiliaryFields().get(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW);
+                    window = capacity != null && registered != null && !registered.isBlank()
+                            && Integer.parseInt(registered) > 0 ? capacity.effectiveWindow(Integer.parseInt(registered)) : null;
                     resolvedModelId = request.auxiliaryFields() == null ? request.modelIdentifier()
                             : request.auxiliaryFields().getOrDefault(PipelineRequestKeys.RESOLVED_MODEL_ID, request.modelIdentifier());
                 }

@@ -69,7 +69,9 @@ public class SseEventSerializer {
             case StreamEvent.CodeResultEvent codeResult ->
                     serializeCodeResult(codeResult);
             case StreamEvent.UsageReport usage ->
-                    serializeUsage(usage, completionId, model, createdAt);
+                    serializeUsage(usage, completionId, model, createdAt, "usage");
+            case StreamEvent.UsageProgress progress ->
+                    serializeUsage(progress.report(), completionId, model, createdAt, "usage_progress");
             case StreamEvent.FinishEvent finish ->
                     serializeFinish(finish, completionId, model, createdAt);
             case StreamEvent.ApprovalRequired approval ->
@@ -105,6 +107,10 @@ public class SseEventSerializer {
                 yield root.toString();
             }
         };
+    }
+
+    ai.evacortex.nyravio.model.ModelCapacity capacity() {
+        return capacity;
     }
 
     public String serializeError(String message) {
@@ -240,11 +246,11 @@ public class SseEventSerializer {
 
     private String serializeUsage(StreamEvent.UsageReport usage,
                                   String completionId, String model,
-                                  long createdAt) {
+                                  long createdAt, String field) {
         ObjectNode root = chunkEnvelope(completionId, model, createdAt);
         root.putArray("choices");
         if (usage.callIndex() != null) root.put("usage_call", usage.callIndex());
-        ObjectNode usageNode = root.putObject("usage");
+        ObjectNode usageNode = root.putObject(field);
         if (usage.inputTokens() != null) usageNode.put("prompt_tokens", usage.inputTokens());
         if (usage.outputTokens() != null) usageNode.put("completion_tokens", usage.outputTokens());
         if (usage.reasoningTokens() != null) {

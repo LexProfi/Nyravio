@@ -205,10 +205,16 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
             return errorStream("Completion failed. Reference: " + correlationId, Failure.INTERNAL);
         }
 
+        var accumulator = new ResponseAccumulator(serializer.capacity());
         try {
+            // Attach before artifact detection, which subscribes to its input independently.
+            if (receipt.get() != null) {
+                events = events.contextWrite(context -> context.put(StreamEvent.UsageProgress.class, -1)
+                        .put(ResponseAccumulator.class, accumulator));
+            }
             events = chatCompletionHandler.wrapWithPersistence(
                     events, internalRequest,
-                    claims.tenantId(), claims.subject());
+                    claims.tenantId(), claims.subject(), accumulator);
         } catch (RuntimeException e) {
             // Handler construction happens after the managed request has been
             // reserved. Failing here must not strand the conversation lock.
@@ -234,13 +240,23 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                 }
             };
             events = events
+                    .doFirst(() -> {
+                        if (receipt.get() != null) managedHistory.trackUsage(managedRequestId,
+                                claims.tenantId(), claims.subject(), accumulator);
+                    })
                     .doOnNext(e -> {
                         // Commit changed evidence before exposing its prefix. Both explicit Stop and
                         // disconnect can then seal the same row without a post-FAILED write.
-                        if (e instanceof StreamEvent.ProvenanceEvent proof && receipt.get() != null
-                                && !proof.snapshot().equals(lastProof.getAndSet(proof.snapshot()))) {
+                        boolean changed = e instanceof StreamEvent.ProvenanceEvent proof
+                                && !proof.snapshot().equals(lastProof.getAndSet(proof.snapshot()));
+                        if (receipt.get() != null && (changed || e instanceof StreamEvent.UsageReport
+                                || e instanceof StreamEvent.UsageProgress update && update.newDimension())) {
+                            var snapshot = lastProof.get() != null ? lastProof.get() : new ResponseProvenance.Snapshot(
+                                    new ResponseProvenance.Summary(List.of(), List.of(), List.of(), false),
+                                    new ResponseProvenance.References(null, List.of(), List.of(), List.of()));
+                            var checkpoint = accumulator.withUsage(receipt.get().checkpoint(snapshot), true);
                             finishContext.wrap(() -> managedHistory.checkpointProvenance(managedRequestId,
-                                    claims.tenantId(), claims.subject(), receipt.get().checkpoint(proof.snapshot()))).run();
+                                    claims.tenantId(), claims.subject(), checkpoint)).run();
                         }
                         if (e instanceof StreamEvent.FinishEvent finish) {
                             if (finish.reason() != FinishReason.TOOL_CALL) {
@@ -267,7 +283,12 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                     .doOnComplete(() -> finalizeTurn.accept(terminalFinishReceived.get() && !providerFailed.get()))
                     .doOnError(e -> finalizeTurn.accept(false))
                     .doFinally(signal -> {
-                        if (signal == SignalType.CANCEL) finalizeTurn.accept(false);
+                        try {
+                            if (signal == SignalType.CANCEL) finalizeTurn.accept(false);
+                        } finally {
+                            if (receipt.get() != null) managedHistory.releaseUsage(managedRequestId,
+                                    claims.tenantId(), claims.subject(), accumulator);
+                        }
                     });
         }
 

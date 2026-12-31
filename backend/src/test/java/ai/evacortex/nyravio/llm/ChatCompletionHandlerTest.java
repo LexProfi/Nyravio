@@ -276,7 +276,7 @@ class ChatCompletionHandlerTest {
     void assistantMessagePersistedOnComplete() {
         ChatCompletionRequest request = requestWithChatId("Hello");
         stubUserMessageCreation();
-        stubAssistantMessageCreation();
+        stubAssistantMessageCreationWithMetadata();
 
         Flux<StreamEvent> source = Flux.just(
                 new StreamEvent.ContentDelta("Hi"),

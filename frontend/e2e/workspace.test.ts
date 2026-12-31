@@ -449,27 +449,18 @@ test('unavailable personal facts can be forgotten without exposing their content
 	page
 }) => {
 	await mockAuthenticatedApi(page);
-	let forgotten = false;
-	await page.route('**/api/memory/facts/unavailable?*', (r) =>
+	let requests = 0;
+	await page.route('**/api/memory/facts/unavailable', (r) =>
 		r.fulfill({
-			json: {
-				content: forgotten
-					? []
-					: [
-							{
-								id: 'hidden',
-								version: 7,
-								createdAt: '2026-01-01T00:00:00Z',
-								content: 'PRIVATE-771'
-							}
-						],
-				totalPages: 1
-			}
+			json: requests === 2 ? { count: 0 } : { count: 2, confirmation: 'review-' + requests }
 		})
 	);
-	await page.route('**/api/memory/facts/hidden?version=7', (r) => {
-		forgotten = r.request().method() === 'DELETE';
-		return r.fulfill({ status: 204 });
+	await page.route('**/api/memory/facts/unavailable/forget', (r) => {
+		expect(r.request().postDataJSON()).toEqual({ confirmation: 'review-' + requests });
+		requests++;
+		return requests === 1
+			? r.fulfill({ status: 409, json: {} })
+			: r.fulfill({ json: { forgotten: 2 } });
 	});
 	await page.setViewportSize({ width: 360, height: 800 });
 	await page.goto('/memory');
@@ -477,12 +468,19 @@ test('unavailable personal facts can be forgotten without exposing their content
 	const title = await page.getByRole('heading', { name: 'Memory' }).boundingBox();
 	const action = await page.getByRole('button', { name: 'Export', exact: true }).boundingBox();
 	expect(action!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
-	await page.getByText('Unavailable project memories', { exact: true }).click();
-	await expect(page.getByText('PRIVATE-771')).toHaveCount(0);
-	page.once('dialog', (d) => d.accept());
-	await page.getByRole('button', { name: 'Forget', exact: true }).click();
-	await expect(page.getByText('No unavailable memories.')).toBeVisible();
-	expect(forgotten).toBe(true);
+	const start = page.getByRole('button', { name: 'Forget all', exact: true });
+	const confirm = page.getByRole('button', { name: 'Forget 2 memories', exact: true });
+	await start.click();
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	expect(requests).toBe(0);
+	await start.click();
+	await confirm.click();
+	await expect(page.getByText(/Review the current count/)).toBeVisible();
+	await expect(confirm).toHaveCount(0);
+	await start.click();
+	await confirm.click();
+	await expect(page.getByText('Unavailable project memories', { exact: true })).toHaveCount(0);
+	expect(requests).toBe(2);
 });
 
 test('a disabled personal collection still exposes revocation for archived projects', async ({

@@ -57,16 +57,25 @@ public interface LlmAdapter {
 
     /** Only the outer provider call has an index. Missing measurements still close that call. */
     static Flux<StreamEvent> normalizeCall(Flux<StreamEvent> source, int index) {
-        return normalizeTurn(source, java.util.function.UnaryOperator.identity(), index);
+        return normalizeTurn(source.contextWrite(context -> {
+            if (!context.hasKey(StreamEvent.UsageProgress.class)) return context;
+            ResponseAccumulator live = context.getOrDefault(ResponseAccumulator.class, null);
+            if (live != null) live.beginCall(index);
+            return context.put(StreamEvent.UsageProgress.class, index);
+        }),
+                java.util.function.UnaryOperator.identity(), index);
     }
 
     private static Flux<StreamEvent> normalizeTurn(Flux<StreamEvent> source,
             java.util.function.UnaryOperator<StreamEvent.UsageReport> totals, Integer index) {
-        return Flux.defer(() -> {
+        return Flux.deferContextual(context -> {
+            Integer active = context.getOrDefault(StreamEvent.UsageProgress.class, -1);
             class Turn {
                 StreamEvent.FinishEvent finish;
                 StreamEvent.UsageReport usage;
                 boolean invalid;
+                boolean forwardedProgress;
+                long lastEmission;
 
                 Integer maximum(Integer previous, Integer next) {
                     if (previous == null) return next;
@@ -94,7 +103,24 @@ public interface LlmAdapter {
             Turn turn = new Turn();
             Flux<StreamEvent> content = source.<StreamEvent>handle((event, sink) -> {
                 if (event instanceof StreamEvent.UsageReport usage) {
+                    var prior = turn.usage;
                     turn.usage(usage);
+                    if (index == null && active >= 0 && !turn.forwardedProgress && !turn.invalid
+                            && !turn.usage.equals(prior)) {
+                        var report = totals.apply(turn.usage).forCall(active);
+                        ResponseAccumulator live = context.getOrDefault(ResponseAccumulator.class, null);
+                        if (live != null) live.measure(report);
+                        // Keep every measurement locally, but throttle cumulative updates to the UI.
+                        boolean gained = gainsMeasurement(prior, turn.usage);
+                        long now = System.nanoTime();
+                        if (turn.finish == null && (gained || now - turn.lastEmission >= 1_000_000_000L)) {
+                            turn.lastEmission = now;
+                            sink.next(new StreamEvent.UsageProgress(report, gained));
+                        }
+                    }
+                } else if (event instanceof StreamEvent.UsageProgress) {
+                    turn.forwardedProgress = true;
+                    sink.next(event);
                 } else if (event instanceof StreamEvent.FinishEvent finish) {
                     if (turn.finish != null || finish.reason() == null) turn.invalid = true;
                     turn.finish = finish;
@@ -115,6 +141,14 @@ public interface LlmAdapter {
                         : usage.forCall(index), terminal);
             }));
         });
+    }
+
+    private static boolean gainsMeasurement(StreamEvent.UsageReport prior, StreamEvent.UsageReport next) {
+        return next.inputTokens() != null && (prior == null || prior.inputTokens() == null)
+                || next.outputTokens() != null && (prior == null || prior.outputTokens() == null)
+                || next.reasoningTokens() != null && (prior == null || prior.reasoningTokens() == null)
+                || next.cacheReadTokens() != null && (prior == null || prior.cacheReadTokens() == null)
+                || next.cacheWriteTokens() != null && (prior == null || prior.cacheWriteTokens() == null);
     }
 
     default Map<String, String> defaultHeaders() {

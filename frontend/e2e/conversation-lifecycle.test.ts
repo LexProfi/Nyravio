@@ -765,6 +765,53 @@ test('Stop preserves a selectable draft and keeps only the acknowledged answer',
 	expect(turns).toEqual(['alpha']);
 });
 
+test('an open usage update is replaced once and its lower bound survives reload', async ({
+	page
+}) => {
+	const { send, emit, partial, saved } = await workspace(page);
+	await send('alpha');
+	await emit('alpha', {
+		choices: [],
+		usage_call: 0,
+		usage: {
+			prompt_tokens: 100,
+			completion_tokens: 40,
+			cache_read_tokens: 20,
+			reasoning_tokens: 10
+		}
+	});
+	const next = { prompt_tokens: 30 };
+	await emit('alpha', { choices: [], usage_call: 1, usage_progress: next });
+	const meter = page.getByRole('button', { name: 'Partial usage' });
+	await meter.click();
+	const panel = page.locator('.usage-panel');
+	await expect(panel).toContainText('At least 170 tokens');
+	for (let i = 0; i < 2; i++) await emit('alpha', { choices: [], usage_call: 1, usage: next });
+	await expect(panel).toContainText('At least 170 tokens');
+	partial.set(
+		'alpha',
+		JSON.stringify({
+			usage: {
+				last: { promptTokens: 30 },
+				totals: {
+					promptTokens: 130,
+					completionTokens: 40,
+					cacheReadTokens: 20,
+					reasoningTokens: 10
+				},
+				callIndex: 1,
+				missing: ['OUTPUT']
+			}
+		})
+	);
+	saved.set('alpha', 'Retained answer');
+	await page.reload();
+	await expect(page.getByText('Retained answer')).toBeVisible();
+	await meter.click();
+	await expect(panel).toContainText('At least 170 tokens');
+	await expect(panel).toContainText('Context usage unavailable');
+});
+
 test('a saved prefix restores later outcomes without running another turn', async ({ page }) => {
 	const { partial, saved, turns } = await workspace(page);
 	partial.set(
@@ -776,9 +823,17 @@ test('a saved prefix restores later outcomes without running another turn', asyn
 				limited: false,
 				activity: [
 					{
+						operation: 'external',
+						outcome: 'completed',
+						position: 'UNKNOWN',
+						found: 0
+					},
+					{ operation: 'external', outcome: 'completed', afterPrefix: false, found: 0 },
+					{ operation: 'external', outcome: 'completed', position: 'WITHIN', found: 0 },
+					{
 						operation: 'remember',
 						outcome: 'completed',
-						afterPrefix: true,
+						position: 'AFTER',
 						round: 1,
 						found: 0,
 						durationMs: null
@@ -800,7 +855,9 @@ test('a saved prefix restores later outcomes without running another turn', asyn
 	for (let i = 0; i < 2; i++) {
 		await expect(page.getByText('Partial response · Saved')).toBeVisible();
 		await expect(page.getByText('Budget 🌍 <script>bad()</script>')).toBeVisible();
-		await page.getByRole('button', { name: /2 actions/i }).click();
+		await page.getByRole('button', { name: /5 actions/i }).click();
+		await expect(page.getByText('Timing unknown')).toHaveCount(2);
+		await expect(page.getByText('Within saved text')).toBeVisible();
 		await expect(page.getByText('After saved text')).toHaveCount(2);
 		await expect(page.getByText(/Saved to memory/)).toBeVisible();
 		await expect(page.getByText(/Update memory.*Outcome unknown/)).toBeVisible();

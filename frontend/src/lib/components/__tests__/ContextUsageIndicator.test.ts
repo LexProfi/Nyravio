@@ -200,7 +200,9 @@ describe('usage across provider calls', () => {
 		expect(c.partial?.promptTokens).toBe(true);
 		expect(c.partial?.completionTokens).toBeUndefined();
 		render(ContextUsageIndicator, { usage: c, contextWindow: 10000 });
-		await fireEvent.click(screen.getByRole('button', { name: 'Context usage 90%' }));
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Context usage 90% · Partial usage' })
+		);
 		expect(screen.getByText('At least 15,100 tokens')).toBeTruthy();
 		expect(screen.getByText('At least 13,000')).toBeTruthy();
 		expect(screen.getByText('2,100')).toBeTruthy();

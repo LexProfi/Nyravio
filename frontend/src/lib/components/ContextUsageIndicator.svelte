@@ -48,13 +48,17 @@
 	const known = $derived(usage?.totalTokens != null && !!contextWindow && contextWindow > 0);
 	const partial = $derived(usage?.partial?.promptTokens || usage?.partial?.completionTokens);
 	const label = $derived(
-		known
-			? `Context usage ${percentage}%`
-			: usage?.reportedTokens != null
-				? usage.totalTokens != null
-					? 'Context usage unavailable'
-					: 'Partial usage'
-				: 'Usage unavailable'
+		partial && usage?.reportedTokens != null
+			? known
+				? `Context usage ${percentage}% · Partial usage`
+				: 'Partial usage'
+			: known
+				? `Context usage ${percentage}%`
+				: usage?.reportedTokens != null
+					? usage.totalTokens != null
+						? 'Context usage unavailable'
+						: 'Partial usage'
+					: 'Usage unavailable'
 	);
 
 	const thresholdLevel = $derived<'normal' | 'warning' | 'alert'>(
@@ -158,7 +162,7 @@
 					class:warning={thresholdLevel === 'warning'}
 					class:alert={thresholdLevel === 'alert'}
 				>
-					{percentage}%
+					{partial ? 'Partial · ' : ''}{percentage}%
 				</span>{:else}<span class="usage-label"
 					>{usage.reportedTokens != null && usage.totalTokens == null ? 'Partial' : '—'}</span
 				>{/if}

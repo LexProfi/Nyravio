@@ -61,7 +61,7 @@ class CompletionControllerTest {
             return null;
         }).when(history).finishTurn(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
         var handler = mock(ChatCompletionHandler.class);
-        when(handler.wrapWithPersistence(any(), any(), any(), any()))
+        when(handler.wrapWithPersistence(any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         var providerCancelled = new java.util.concurrent.atomic.AtomicBoolean();
         Flux<StreamEvent> source = switch (signal) {
@@ -450,7 +450,7 @@ class CompletionControllerTest {
     private CompletionController controllerWith(CompletionService service,
                                                 SseProperties properties) {
         ChatCompletionHandler handler = mock(ChatCompletionHandler.class);
-        when(handler.wrapWithPersistence(any(), any(), any(), any()))
+        when(handler.wrapWithPersistence(any(), any(), any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         return new CompletionController(service, serializer,
                 properties, handler,
