@@ -23,7 +23,7 @@ import { api } from '#lib/api/client.ts';
 import { transcribe } from './api.ts';
 import { registerSessionStore } from '#lib/session/registry.ts';
 
-export type SttState = 'idle' | 'listening' | 'processing' | 'error';
+export type SttState = 'requesting' | 'idle' | 'listening' | 'processing' | 'error';
 
 const SILENCE_THRESHOLD = 10;
 const SILENCE_DURATION_MS = 3000;
@@ -42,6 +42,8 @@ let durationTimer: ReturnType<typeof setInterval> | null = null;
 let silenceTimer: ReturnType<typeof setInterval> | null = null;
 let silenceStart: number | null = null;
 let abortController: AbortController | null = null;
+let timeoutMs = TRANSCRIPTION_TIMEOUT_MS;
+let formats: string[] | undefined;
 let onTranscriptCallback: ((text: string) => void) | null = null;
 let maxDurationSeconds = MAX_DURATION_DEFAULT;
 let errorResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -72,7 +74,7 @@ function clearErrorResetTimer() {
 
 let silenceData: Uint8Array<ArrayBuffer> | null = null;
 
-function isSilent(analyser: AnalyserNode): boolean {
+function averageLevel(analyser: AnalyserNode): number {
 	if (!silenceData || silenceData.length !== analyser.frequencyBinCount) {
 		silenceData = new Uint8Array(analyser.frequencyBinCount);
 	}
@@ -81,15 +83,17 @@ function isSilent(analyser: AnalyserNode): boolean {
 	for (let i = 0; i < silenceData.length; i++) {
 		sum += silenceData[i];
 	}
-	const avg = sum / silenceData.length;
-	return avg < SILENCE_THRESHOLD;
+	return sum / silenceData.length;
 }
 
 function startSilenceDetection(analyser: AnalyserNode) {
+	let receivedSignal = false;
 	silenceTimer = setInterval(() => {
 		if (state !== 'listening') return;
 
-		if (isSilent(analyser)) {
+		const level = averageLevel(analyser);
+		if (level > 0) receivedSignal = true;
+		if (level < SILENCE_THRESHOLD) {
 			if (silenceStart === null) {
 				silenceStart = Date.now();
 			}
@@ -97,6 +101,13 @@ function startSilenceDetection(analyser: AnalyserNode) {
 			silenceProgress = Math.min(elapsed / SILENCE_DURATION_MS, 1);
 
 			if (elapsed >= SILENCE_DURATION_MS) {
+				if (!receivedSignal) {
+					cancel();
+					state = 'error';
+					errorMessage = 'No microphone signal. Check your input device and try again.';
+					scheduleErrorReset();
+					return;
+				}
 				void stopAndTranscribe();
 			}
 		} else {
@@ -110,7 +121,10 @@ async function startListening(
 	onTranscript: (text: string) => void,
 	configMaxDuration?: number
 ): Promise<void> {
-	if (state === 'listening' || state === 'processing') return;
+	if (state !== 'idle' && state !== 'error') return;
+	state = 'requesting';
+	const controller = new AbortController();
+	abortController = controller;
 
 	clearErrorResetTimer();
 	onTranscriptCallback = onTranscript;
@@ -118,9 +132,26 @@ async function startListening(
 	errorMessage = null;
 
 	try {
-		recorderHandle = await startRecording(maxDurationSeconds, () => {
-			void stopAndTranscribe();
-		});
+		const handle = await startRecording(
+			maxDurationSeconds,
+			() => {
+				if (!controller.signal.aborted) void stopAndTranscribe();
+			},
+			controller.signal,
+			formats,
+			() => {
+				if (controller.signal.aborted) return;
+				cancel();
+				state = 'error';
+				errorMessage = 'Recording interrupted. Check your microphone and try again.';
+				scheduleErrorReset();
+			}
+		);
+		if (controller.signal.aborted) {
+			handle.cancel();
+			return;
+		}
+		recorderHandle = handle;
 		analyserNode = recorderHandle.getAnalyserNode();
 		state = 'listening';
 		duration = 0;
@@ -132,6 +163,9 @@ async function startListening(
 
 		startSilenceDetection(analyserNode);
 	} catch (err: unknown) {
+		if (controller.signal.aborted) return;
+		abortController = null;
+		onTranscriptCallback = null;
 		state = 'error';
 		if (err instanceof RecorderError) {
 			switch (err.code) {
@@ -156,60 +190,55 @@ async function startListening(
 }
 
 async function stopAndTranscribe(): Promise<void> {
-	if (state !== 'listening' || !recorderHandle) return;
+	if (state !== 'listening' || !recorderHandle || !abortController) return;
 
 	// Immediately transition to prevent concurrent calls
 	state = 'processing';
 	resetTimers();
 	const handle = recorderHandle;
-	recorderHandle = null;
-
-	let blob: Blob;
-	try {
-		blob = await handle.stop();
-	} catch {
+	const controller = abortController;
+	const onTranscript = onTranscriptCallback;
+	const timeout = setTimeout(() => {
+		if (abortController !== controller) return;
+		cancel();
 		state = 'error';
-		errorMessage = 'Failed to stop recording.';
-		analyserNode = null;
+		errorMessage = 'Transcription timed out. Try a shorter recording.';
 		scheduleErrorReset();
-		return;
-	}
-
-	analyserNode = null;
-	abortController = new AbortController();
-	const timeoutId = setTimeout(() => abortController?.abort(), TRANSCRIPTION_TIMEOUT_MS);
-
+	}, timeoutMs);
 	try {
-		const result = await transcribe(blob, undefined, abortController.signal);
-		clearTimeout(timeoutId);
-		abortController = null;
-
-		if (result.text && result.text.trim()) {
-			onTranscriptCallback?.(result.text.trim());
-		} else {
-			errorMessage = 'No speech detected. Try again.';
-			state = 'error';
-			scheduleErrorReset();
-			return;
-		}
-
+		const blob = await handle.stop();
+		if (controller.signal.aborted) return;
+		recorderHandle = null;
+		analyserNode = null;
+		if (!blob.size) throw new Error('No audio recorded. Try again.');
+		const result = await transcribe(blob, undefined, controller.signal);
+		if (controller.signal.aborted) return;
+		const text = result.text?.trim();
+		if (!text) throw new Error('No speech detected. Try again.');
+		onTranscript?.(text);
 		state = 'idle';
 		duration = 0;
 	} catch (err: unknown) {
-		clearTimeout(timeoutId);
-		abortController = null;
-		if (err instanceof DOMException && err.name === 'AbortError') {
-			state = 'idle';
-			duration = 0;
-			return;
-		}
+		if (controller.signal.aborted) return;
 		state = 'error';
-		errorMessage = err instanceof Error ? err.message : 'Transcription failed.';
+		errorMessage =
+			err instanceof Error && !(err instanceof TypeError)
+				? err.message
+				: 'Transcription failed. Check your connection and try again.';
 		scheduleErrorReset();
+	} finally {
+		clearTimeout(timeout);
+		if (abortController === controller) {
+			abortController = null;
+			onTranscriptCallback = null;
+			recorderHandle = null;
+			analyserNode = null;
+		}
 	}
 }
 
 function cancel(): void {
+	onTranscriptCallback = null;
 	clearErrorResetTimer();
 	resetTimers();
 
@@ -233,7 +262,7 @@ function cancel(): void {
 function toggle(onTranscript: (text: string) => void, configMaxDuration?: number): void {
 	if (state === 'listening') {
 		void stopAndTranscribe();
-	} else if (state === 'idle') {
+	} else if (state === 'idle' || state === 'error') {
 		void startListening(onTranscript, configMaxDuration);
 	}
 }
@@ -255,14 +284,22 @@ let revision = 0;
 async function refresh() {
 	const current = ++revision;
 	try {
-		const settings = await api.get<{ enabled: boolean; maxDurationSeconds: number }>(
-			'/api/stt/settings'
+		const settings = await api.get<{
+			enabled: boolean;
+			maxDurationSeconds: number;
+			allowedFormats?: string[];
+			callTimeoutSeconds?: number;
+		}>('/api/stt/settings');
+		if (current !== revision) return;
+		formats = settings.allowedFormats;
+		timeoutMs = Math.max(
+			TRANSCRIPTION_TIMEOUT_MS,
+			((settings.callTimeoutSeconds ?? 60) + 30) * 1000
 		);
-		if (current === revision)
-			limit =
-				settings.enabled === true && settings.maxDurationSeconds > 0
-					? settings.maxDurationSeconds
-					: null;
+		limit =
+			settings.enabled === true && settings.maxDurationSeconds > 0
+				? settings.maxDurationSeconds
+				: null;
 	} catch {
 		if (current === revision) limit = null;
 	}

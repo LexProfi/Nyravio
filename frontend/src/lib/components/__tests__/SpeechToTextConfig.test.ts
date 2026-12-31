@@ -72,7 +72,7 @@ describe('SpeechToTextConfig', () => {
 		expect(enabledCheckbox.checked).toBe(true);
 		const languageInput = screen.getByLabelText('Default language') as HTMLInputElement;
 		expect(languageInput.value).toBe('en');
-		const modelInput = screen.getByLabelText('Whisper model') as HTMLInputElement;
+		const modelInput = screen.getByLabelText('Transcription model') as HTMLInputElement;
 		expect(modelInput.value).toBe('whisper-1');
 	});
 

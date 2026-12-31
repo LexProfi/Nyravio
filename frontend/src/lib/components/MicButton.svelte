@@ -15,7 +15,6 @@
 <script lang="ts">
 	import { sttStore } from '#lib/stt/store.svelte.ts';
 	import { toast } from 'svelte-sonner';
-	import { fly, fade } from 'svelte/transition';
 
 	let {
 		onTranscript,
@@ -32,7 +31,17 @@
 
 	const sttState = $derived(sttStore.state);
 	const isListening = $derived(sttState === 'listening');
-	const isProcessing = $derived(sttState === 'processing');
+	const isProcessing = $derived(sttState === 'processing' || sttState === 'requesting');
+	let ready = $state(false);
+	const label = $derived(
+		isListening
+			? 'Stop dictation'
+			: sttState === 'requesting'
+				? 'Cancel microphone request'
+				: isProcessing
+					? 'Cancel transcription'
+					: 'Start dictation'
+	);
 
 	$effect(() => {
 		if (sttState === 'error' && sttStore.errorMessage) {
@@ -49,7 +58,12 @@
 	});
 
 	$effect(() => {
-		if (isListening && sttStore.analyserNode && canvas) {
+		if (
+			isListening &&
+			sttStore.analyserNode &&
+			canvas &&
+			!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+		) {
 			drawWaveform();
 		}
 
@@ -114,8 +128,15 @@
 	}
 
 	function handleClick() {
-		if (isProcessing) return;
-		sttStore.toggle(onTranscript, maxDurationSeconds);
+		if (isProcessing) {
+			sttStore.cancel();
+			return;
+		}
+		ready = false;
+		sttStore.toggle((text) => {
+			ready = true;
+			onTranscript(text);
+		}, maxDurationSeconds);
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -126,24 +147,17 @@
 	}
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} onpagehide={() => sttStore.cancel()} />
 
 <div class="mic-container" class:mic-active={isListening} class:mic-processing={isProcessing}>
 	{#if isListening}
-		<div class="mic-recording-strip" transition:fly={{ x: 20, duration: 200 }}>
+		<div class="mic-recording-strip">
 			<div class="mic-waveform">
 				<canvas bind:this={canvas} width="96" height="32" aria-hidden="true"></canvas>
 			</div>
 			<span class="mic-duration" aria-live="off">{formatDuration(sttStore.duration)}</span>
 			{#if sttStore.silenceProgress > 0}
-				<svg
-					class="silence-arc"
-					width="20"
-					height="20"
-					viewBox="0 0 20 20"
-					aria-hidden="true"
-					transition:fade={{ duration: 150 }}
-				>
+				<svg class="silence-arc" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
 					<circle
 						cx="10"
 						cy="10"
@@ -168,19 +182,33 @@
 		</div>
 	{/if}
 
+	{#if isListening}
+		<button
+			type="button"
+			class="mic-btn"
+			title="Discard recording"
+			aria-label="Discard recording"
+			onclick={() => sttStore.cancel()}
+		>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 16 16"
+				aria-hidden="true"
+				stroke="currentColor"
+				stroke-width="1.5"><path d="M3 3l10 10M13 3L3 13" /></svg
+			>
+		</button>
+	{/if}
 	<button
 		type="button"
 		class="mic-btn"
 		class:mic-btn-active={isListening}
 		class:mic-btn-processing={isProcessing}
 		onclick={handleClick}
-		disabled={disabled || isProcessing}
-		aria-label={isListening
-			? 'Stop dictation'
-			: isProcessing
-				? 'Transcribing audio...'
-				: 'Start dictation'}
-		title={isListening ? 'Stop dictation' : isProcessing ? 'Transcribing...' : 'Start dictation'}
+		disabled={disabled && !isListening && !isProcessing}
+		aria-label={label}
+		title={label}
 	>
 		{#if isProcessing}
 			<svg
@@ -192,19 +220,11 @@
 				stroke="currentColor"
 				stroke-width="2"
 				aria-hidden="true"
-				in:fade={{ duration: 150 }}
 			>
 				<path d="M21 12a9 9 0 1 1-6.219-8.56" />
 			</svg>
 		{:else if isListening}
-			<svg
-				width="18"
-				height="18"
-				viewBox="0 0 24 24"
-				fill="currentColor"
-				aria-hidden="true"
-				in:fade={{ duration: 150 }}
-			>
+			<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
 				<rect x="6" y="6" width="12" height="12" rx="2" />
 			</svg>
 		{:else}
@@ -230,8 +250,12 @@
 <div class="sr-only" aria-live="polite">
 	{#if isListening}
 		Recording audio. Press Escape to cancel.
+	{:else if sttState === 'requesting'}
+		Waiting for microphone access.
 	{:else if isProcessing}
-		Transcribing audio, please wait.
+		Transcribing audio. Press Escape to cancel.
+	{:else if ready}
+		Transcript ready. Review your draft before sending.
 	{/if}
 </div>
 
@@ -361,7 +385,15 @@
 		}
 	}
 
+	@media (max-width: 600px) {
+		.mic-waveform {
+			display: none;
+		}
+	}
 	@media (prefers-reduced-motion: reduce) {
+		.mic-waveform {
+			display: none;
+		}
 		.mic-btn-active::after {
 			animation: none;
 		}

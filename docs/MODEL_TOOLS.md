@@ -106,6 +106,33 @@ For literal examples, emit `<\antArtifact` and `<\/antArtifact>`. The stream
 decoder removes the escape in both ordinary text and artifact bodies.
 Markdown fences alone do not escape Canvas tags.
 
+## Dictate a draft
+
+Use HTTPS or localhost and allow microphone access in the browser. Select
+**Start dictation**, speak, then **Stop dictation**. Three seconds of silence
+or the configured duration limit also stop capture. Review the editable
+transcript at the cursor before sending. Existing text is retained. Use
+**Discard recording** or Escape to discard the recording. Cancelling during
+processing prevents insertion, but audio already submitted may still be
+processed by the provider.
+
+An administrator must enable **Speech-to-text**. The server selects the
+first enabled OpenAI-compatible connection. Its model policy must permit the
+transcription model. Managed chat credentials cannot be used. An endpoint
+override must use the same origin when credentials or custom headers are
+configured. Check the destination before enabling capture. Private network
+addresses are restricted for cloud connections.
+
+The browser uploads a recording after capture ends. Enable a format the
+browser records, such as WebM or MP4. For OpenAI, keep the recording within
+the [25 MB upload limit](https://developers.openai.com/api/docs/guides/speech-to-text/).
+Choose a supported transcription model explicitly. The default is
+`whisper-1` for compatibility. For `gpt-transcribe` the adapter uses JSON
+and sends an optional two-letter language as `languages[]`. Whisper uses
+verbose JSON and the singular `language` field. Auto detection omits the
+hint. Check [provider model support](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)
+when configuring the endpoint.
+
 ## Streaming time limits
 
 Provider settings apply to each model turn. Use positive seconds. Missing or

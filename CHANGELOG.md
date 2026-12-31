@@ -70,6 +70,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Dictation inserts text at the caret and cancels pending capture or transcription without editing a later draft. Transcription requests use the configured model’s response and language fields. Credentialed endpoint overrides are restricted to the connection origin.
 - Keep the latest cumulative token counts on Stop or a handled disconnect. Model switching checks a confirmed previous input even when the output count is incomplete.
 - Saved partial responses distinguish unknown action timing from unknown outcomes. The context meter restores known token counts across calls after reload and marks incomplete totals as lower bounds.
 

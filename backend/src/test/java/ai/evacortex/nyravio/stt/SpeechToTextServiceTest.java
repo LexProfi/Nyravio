@@ -161,4 +161,26 @@ class SpeechToTextServiceTest {
         assertThat(response.text()).isEqualTo("Привет");
         assertThat(response.detectedLanguage()).isEqualTo("ru");
     }
+
+    @Test
+    void hidesDictationAndRejectsAudioOutsideTheProviderModelPolicy() {
+        enableStt();
+        var connection = new ProviderConnection(ProviderType.OPENAI_COMPATIBLE, 0,
+                "https://api.openai.com", null, AuthStrategy.NONE, true,
+                List.of("chat-only"), List.of(), Map.of(), null);
+        when(connectionResolver.resolve("openai")).thenReturn(Optional.of(connection));
+        assertThat(service.available(service.settings())).isFalse();
+        var audio = new MockMultipartFile("audio", "rec.webm", "audio/webm", new byte[]{1});
+        assertThatThrownBy(() -> service.transcribe(audio, null))
+                .isInstanceOf(SpeechToTextException.class).hasMessageContaining("allowed models");
+    }
+
+    @Test
+    void requiresAnAllowedExtensionEvenForAudioMimeTypes() {
+        enableStt();
+        var audio = new MockMultipartFile("audio", "recording", "audio/webm", new byte[]{1});
+        assertThatThrownBy(() -> service.transcribe(audio, null))
+                .isInstanceOf(SpeechToTextException.class).hasMessageContaining("Unsupported audio format");
+        org.mockito.Mockito.verifyNoInteractions(connectionResolver);
+    }
 }

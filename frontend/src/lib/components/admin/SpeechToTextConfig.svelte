@@ -134,7 +134,10 @@
 		if (!isDirty || saving) return;
 		saving = true;
 		try {
+			if (!/^(auto|[a-z]{2})$/i.test(defaultLanguage.trim() || 'auto'))
+				throw new Error('Use a two-letter language code or auto.');
 			const formats = allowedFormatsText
+				.toLowerCase()
 				.split(',')
 				.map((s) => s.trim())
 				.filter((s) => s.length > 0);
@@ -142,7 +145,7 @@
 			const value: SpeechToTextConfig = {
 				enabled,
 				defaultProvider: defaultProvider.trim() || DEFAULTS.defaultProvider,
-				defaultLanguage: defaultLanguage.trim() || DEFAULTS.defaultLanguage,
+				defaultLanguage: defaultLanguage.trim().toLowerCase() || DEFAULTS.defaultLanguage,
 				maxDurationSeconds: integer(maxDurationSeconds, 1, 600),
 				maxFileSizeMb: integer(maxFileSizeMb, 1, 100),
 				allowedFormats: formats.length > 0 ? formats : DEFAULTS.allowedFormats,
@@ -193,15 +196,15 @@
 						<span class="toggle-text">Speech-to-text enabled</span>
 					</label>
 					<p class="form-hint">
-						Allow users to dictate messages via microphone. Requires an OpenAI-compatible Whisper
-						endpoint.
+						Allow users to dictate messages via microphone. Audio is sent to the first enabled
+						OpenAI-compatible connection. Use a connection that permits the transcription model.
 					</p>
 				</div>
 
 				<div class="form-row">
 					<label class="form-label" for="stt-provider">Default provider</label>
 					<select id="stt-provider" class="form-input" bind:value={defaultProvider}>
-						<option value="openai">OpenAI (Whisper)</option>
+						<option value="openai">OpenAI-compatible</option>
 					</select>
 					<p class="form-hint">Provider used for audio transcription.</p>
 				</div>
@@ -269,7 +272,7 @@
 				<h4 class="form-section-title">Provider settings</h4>
 
 				<div class="form-row">
-					<label class="form-label" for="stt-model">Whisper model</label>
+					<label class="form-label" for="stt-model">Transcription model</label>
 					<input
 						id="stt-model"
 						class="form-input"
@@ -277,11 +280,13 @@
 						placeholder="whisper-1"
 						bind:value={whisperModel}
 					/>
-					<p class="form-hint">Model identifier sent to the transcription API.</p>
+					<p class="form-hint">
+						Use gpt-transcribe for OpenAI or the model ID required by your compatible provider.
+					</p>
 				</div>
 
 				<div class="form-row">
-					<label class="form-label" for="stt-endpoint">Custom whisper endpoint</label>
+					<label class="form-label" for="stt-endpoint">Custom transcription endpoint</label>
 					<input
 						id="stt-endpoint"
 						class="form-input"
@@ -290,8 +295,8 @@
 						bind:value={whisperEndpoint}
 					/>
 					<p class="form-hint">
-						Override the transcription endpoint. Leave empty to use the provider connection's base
-						URL.
+						Leave empty to use the provider URL. Credentials and custom headers cannot be forwarded
+						to another origin.
 					</p>
 				</div>
 

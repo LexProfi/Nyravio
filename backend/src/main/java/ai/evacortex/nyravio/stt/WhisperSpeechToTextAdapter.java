@@ -48,7 +48,7 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
     private static final Duration DEFAULT_CONNECT_TIMEOUT =
             Duration.ofSeconds(5);
     private static final Pattern LANGUAGE_PATTERN =
-            Pattern.compile("^[a-zA-Z]{2,3}$");
+            Pattern.compile("^[a-zA-Z]{2}$");
     private static final Set<String> ALLOWED_MIME_TYPES = Set.of(
             "audio/webm", "audio/mp3", "audio/mpeg", "audio/wav",
             "audio/x-wav", "audio/mp4", "audio/m4a", "audio/ogg",
@@ -99,13 +99,21 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
         String model = config.whisperModel();
         String language = sanitizeLanguage(request.languageHint());
 
-        byte[] multipartBody = buildMultipartBody(
-                boundary, request.audioData(), request.filename(),
-                request.mimeType(), model, language);
+        if (model == null || !model.matches("[a-zA-Z0-9._/-]{1,128}")) {
+            throw new SpeechToTextException(SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
+                    "Invalid transcription model");
+        }
 
         String endpoint = resolveEndpoint(request.connection(), config,
                 allowPrivate);
 
+        if ("api.openai.com".equalsIgnoreCase(URI.create(endpoint).getHost())
+                && request.audioData().length > 25_000_000) {
+            throw new SpeechToTextException(SpeechToTextException.ErrorCode.AUDIO_TOO_LARGE,
+                    "Audio exceeds the 25 MB transcription limit");
+        }
+        byte[] multipartBody = buildMultipartBody(boundary, request.audioData(), request.filename(),
+                request.mimeType(), model, language);
         Duration readTimeout = Duration.ofSeconds(config.callTimeoutSeconds());
 
         HttpRequest.Builder httpBuilder = HttpRequest.newBuilder()
@@ -133,9 +141,8 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
                         SpeechToTextException.ErrorCode.AUDIO_TOO_LARGE,
                         "Audio file exceeds provider size limit");
             }
-            if (status >= 400) {
-                log.warn("Whisper API returned HTTP {}: {}",
-                        status, extractErrorMessage(response.body()));
+            if (status < 200 || status >= 300) {
+                log.warn("Transcription provider returned HTTP {}", status);
                 throw new SpeechToTextException(
                         SpeechToTextException.ErrorCode.TRANSCRIPTION_FAILED,
                         "Transcription failed (provider returned HTTP "
@@ -146,7 +153,7 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
         } catch (SpeechToTextException e) {
             throw e;
         } catch (Exception e) {
-            log.warn("Failed to call Whisper API: {}", e.getMessage());
+            log.warn("Transcription transport failure: {}", e.getClass().getSimpleName());
             throw new SpeechToTextException(
                     SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
                     "Failed to communicate with transcription provider", e);
@@ -156,11 +163,12 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
     private SpeechToTextResult parseResponse(String responseBody) {
         JsonNode root = objectMapper.readTree(responseBody);
 
-        String text = "";
-        JsonNode textNode = root.get("text");
-        if (textNode != null && textNode.isString()) {
-            text = textNode.asString();
+        JsonNode textNode = root == null ? null : root.get("text");
+        if (textNode == null || !textNode.isString()) {
+            throw new SpeechToTextException(SpeechToTextException.ErrorCode.TRANSCRIPTION_FAILED,
+                    "Invalid transcription response");
         }
+        String text = textNode.asString();
 
         String detectedLanguage = null;
         JsonNode langNode = root.get("language");
@@ -175,25 +183,6 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
         }
 
         return new SpeechToTextResult(text, detectedLanguage, durationMs);
-    }
-
-    private String extractErrorMessage(String body) {
-        try {
-            JsonNode root = objectMapper.readTree(body);
-            JsonNode errorNode = root.get("error");
-            if (errorNode != null) {
-                JsonNode msgNode = errorNode.get("message");
-                if (msgNode != null && msgNode.isString()) {
-                    return msgNode.asString();
-                }
-            }
-        } catch (Exception ignored) {
-            // fall through
-        }
-        if (body != null && body.length() > 200) {
-            return body.substring(0, 200) + "...";
-        }
-        return body != null ? body : "";
     }
 
     private static byte[] buildMultipartBody(
@@ -214,15 +203,15 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
         textParts.append(
                 "Content-Disposition: form-data; name=\"response_format\"")
                 .append(crlf).append(crlf);
-        textParts.append("verbose_json").append(crlf);
+        textParts.append(model.startsWith("gpt-") ? "json" : "verbose_json").append(crlf);
 
         // language field (optional)
         if (language != null && !language.isBlank()
                 && !"auto".equals(language)) {
             textParts.append("--").append(boundary).append(crlf);
-            textParts.append(
-                    "Content-Disposition: form-data; name=\"language\"")
-                    .append(crlf).append(crlf);
+            textParts.append("Content-Disposition: form-data; name=\"")
+                    .append("gpt-transcribe".equals(model) ? "languages[]" : "language")
+                    .append("\"").append(crlf).append(crlf);
             textParts.append(language).append(crlf);
         }
 
@@ -253,35 +242,43 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
     private String resolveEndpoint(ProviderConnection connection,
                                     SpeechToTextConfig config,
                                     boolean allowPrivateNetworks) {
-        String endpoint;
-        if (config.whisperEndpoint() != null
-                && !config.whisperEndpoint().isBlank()) {
-            String custom = config.whisperEndpoint().strip();
-            if (custom.endsWith("/")) {
-                custom = custom.substring(0, custom.length() - 1);
-            }
-            endpoint = custom.endsWith(TRANSCRIPTIONS_PATH)
-                    ? custom
-                    : custom + TRANSCRIPTIONS_PATH;
-        } else {
-            String baseUrl = connection.baseUrl();
-            if (baseUrl == null || baseUrl.isBlank()) {
-                baseUrl = "https://api.openai.com";
-            }
-            if (baseUrl.endsWith("/")) {
-                baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
-            }
-            endpoint = baseUrl + TRANSCRIPTIONS_PATH;
+        String base = connection.baseUrl();
+        if (base == null || base.isBlank()) base = "https://api.openai.com";
+        String url = config.whisperEndpoint() == null || config.whisperEndpoint().isBlank()
+                ? base : config.whisperEndpoint();
+        String endpoint = url.strip().replaceFirst("/+$", "");
+        if (!endpoint.endsWith("/audio/transcriptions")) {
+            endpoint += endpoint.endsWith("/v1") ? "/audio/transcriptions" : TRANSCRIPTIONS_PATH;
         }
-        validateEndpointUrl(endpoint, allowPrivateNetworks);
+        try {
+            validateEndpointUrl(endpoint, allowPrivateNetworks);
+            URI target = URI.create(endpoint);
+            if (target.getRawQuery() != null || !sameOrigin(URI.create(base), target)
+                    && (connection.credential() != null && !connection.credential().isBlank()
+                    || connection.customHeaders() != null && !connection.customHeaders().isEmpty())) {
+                throw new IllegalArgumentException();
+            }
+        } catch (IllegalArgumentException invalid) {
+            throw new SpeechToTextException(SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
+                    "Check the transcription endpoint and provider connection");
+        }
         return endpoint;
+    }
+
+    private static boolean sameOrigin(URI a, URI b) {
+        return b.getScheme().equalsIgnoreCase(a.getScheme())
+                && b.getHost().equalsIgnoreCase(a.getHost()) && port(a) == port(b);
+    }
+
+    private static int port(URI uri) {
+        return uri.getPort() >= 0 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     private void validateEndpointUrl(String url,
                                       boolean allowPrivateNetworks) {
         URI uri = URI.create(url);
         String scheme = uri.getScheme();
-        if (scheme == null
+        if (uri.getHost() == null || scheme == null
                 || (!"http".equals(scheme) && !"https".equals(scheme))) {
             throw new SpeechToTextException(
                     SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
@@ -300,11 +297,8 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
     }
 
     private static String sanitizeMimeType(String mimeType) {
-        if (mimeType != null && ALLOWED_MIME_TYPES.contains(
-                mimeType.toLowerCase(Locale.ROOT))) {
-            return mimeType;
-        }
-        return "audio/webm";
+        String type = mimeType == null ? "" : mimeType.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+        return ALLOWED_MIME_TYPES.contains(type) ? type : "application/octet-stream";
     }
 
     private static String sanitizeLanguage(String language) {
@@ -313,10 +307,10 @@ public class WhisperSpeechToTextAdapter implements SpeechToTextProviderAdapter {
             return null;
         }
         if (!LANGUAGE_PATTERN.matcher(language).matches()) {
-            log.warn("Invalid language hint rejected: {}", language);
-            return null;
+            throw new SpeechToTextException(SpeechToTextException.ErrorCode.UNSUPPORTED_FORMAT,
+                    "Use a two-letter language code or auto");
         }
-        return language;
+        return language.toLowerCase(Locale.ROOT);
     }
 
     private static void applyCustomHeaders(HttpRequest.Builder builder,

@@ -39,7 +39,10 @@ public class SpeechToTextController {
     public java.util.Map<String, Object> settings(HttpServletRequest request) {
         requireClaims(request);
         var settings = speechToTextService.settings();
-        return java.util.Map.of("enabled", settings.enabled(), "maxDurationSeconds", settings.maxDurationSeconds());
+        return java.util.Map.of("enabled", speechToTextService.available(settings),
+                "maxDurationSeconds", settings.maxDurationSeconds(),
+                "allowedFormats", settings.allowedFormats(),
+                "callTimeoutSeconds", settings.callTimeoutSeconds());
     }
 
     @PostMapping(value = "/transcribe",
