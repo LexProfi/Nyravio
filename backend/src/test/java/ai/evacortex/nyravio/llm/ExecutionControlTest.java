@@ -39,6 +39,15 @@ class ExecutionControlTest {
                             signals.watch("tenant", "user", "request", () -> false, java.time.Duration.ofSeconds(30))))
                     .expectError(java.util.concurrent.CancellationException.class).verify();
             assertThat(started).isFalse();
+            var subscribed = new AtomicBoolean();
+            reactor.test.StepVerifier.create(ExecutionControl.untilCancelled(
+                            reactor.core.publisher.Flux.defer(() -> {
+                                subscribed.set(true);
+                                return reactor.core.publisher.Flux.just("provider dispatch");
+                            }),
+                            signals.watch("tenant", "user", "request", () -> false, java.time.Duration.ofSeconds(30))))
+                    .expectError(java.util.concurrent.CancellationException.class).verify();
+            assertThat(subscribed).isFalse();
         } finally {
             ai.evacortex.nyravio.tenant.TenantContext.clear();
         }
