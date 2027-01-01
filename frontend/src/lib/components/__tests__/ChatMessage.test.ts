@@ -38,6 +38,24 @@ function makeMessage(overrides: Partial<ChatMessageType> = {}): ChatMessageType 
 }
 
 describe('ChatMessage', () => {
+	it('keeps one live mask for queued images and none for interrupted history', async () => {
+		const toolCalls = [0, 1].map((index) => ({
+			index,
+			id: 'img-' + index,
+			name: 'generate_image',
+			arguments: '{}',
+			status: 'running' as const,
+			startedAt: Date.now()
+		}));
+		const { container, rerender } = render(ChatMessage, {
+			isStreaming: true,
+			streamingToolCalls: toolCalls
+		});
+		expect(container.querySelectorAll('.image-placeholder.loading')).toHaveLength(1);
+		expect(container.querySelector('.streaming-cursor')).toBeNull();
+		await rerender({ isStreaming: false, message: makeMessage({ toolCalls }) });
+		expect(container.querySelector('.image-placeholder.loading')).toBeNull();
+	});
 	it('waits above attribution without creating a blank paragraph or cursor', () => {
 		const { container } = render(ChatMessage, { isStreaming: true, streamingModelId: 'model' });
 		expect(container.querySelector('.streaming-cursor')).toBeNull();

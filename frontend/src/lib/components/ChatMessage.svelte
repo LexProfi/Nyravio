@@ -162,6 +162,9 @@
 		isStreaming ? streamingThinking : (message?.thinkingContent ?? '')
 	);
 	const toolCalls = $derived(isStreaming ? streamingToolCalls : (message?.toolCalls ?? []));
+	const awaitingImage = (call: ToolCallInfo) =>
+		call.name === GENERATE_IMAGE_TOOL && (call.status === 'pending' || call.status === 'running');
+	const pendingImage = $derived(isStreaming ? toolCalls.find(awaitingImage) : undefined);
 	const phase = $derived(
 		!isStreaming
 			? 'idle'
@@ -190,16 +193,7 @@
 	// would occupy a new line even when the paragraph still has room.
 	function cursor(node: HTMLElement) {
 		$effect(() => {
-			if (
-				phase !== 'text' ||
-				toolCalls.some(
-					(t) =>
-						t.name === GENERATE_IMAGE_TOOL && (t.status === 'pending' || t.status === 'running')
-				) ||
-				loadingPreviews ||
-				!displayContent.trim()
-			)
-				return;
+			if (phase !== 'text' || pendingImage || loadingPreviews || !displayContent.trim()) return;
 			void segments;
 			let tail = node.lastElementChild;
 			while (
@@ -581,7 +575,7 @@
 						tc.name === GENERATE_IMAGE_TOOL ||
 						tc.name === 'remember' ||
 						tc.name === 'forget'}
-			{#if visible}
+			{#if visible && (!awaitingImage(tc) || tc === pendingImage)}
 				<ToolCallBlock
 					toolCall={tc}
 					{approval}
