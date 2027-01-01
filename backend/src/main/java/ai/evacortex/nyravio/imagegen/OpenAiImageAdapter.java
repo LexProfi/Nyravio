@@ -113,15 +113,54 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
 
     @Override
     public ImageGenerationResult generate(ImageGenerationRequest request, ProviderConnection connection) {
+        HttpRequest outbound;
+        try {
+            outbound = prepare(request, connection);
+        } catch (ImageGenerationException failure) {
+            throw new ImageGenerationException.Refused(failure.getMessage());
+        } catch (RuntimeException invalid) {
+            throw new ImageGenerationException.Refused("Image destination or credentials are invalid.");
+        }
+        var control = request.control();
+        if (Thread.currentThread().isInterrupted() || (control != null && !control.isActive()))
+            throw new ImageGenerationException.Refused("Image request cancelled.");
+        var timeout = outbound.timeout().orElseThrow();
+        boolean local = connection.providerType() == ProviderType.LOCAL;
+        try {
+            var response = scheduler == null ? transport.sendBounded(outbound, timeout, RESPONSE_LIMIT, local)
+                    : transport.sendBoundedUntil(outbound, System.nanoTime() + timeout.toNanos(),
+                            RESPONSE_LIMIT, local, scheduler, abort -> { if (control != null) control.onCancel(abort); });
+            int status = response.statusCode();
+            if (status >= 400 && status < 500 && status != 408) {
+                throw new ImageGenerationException.Refused(switch (status) {
+                    case 401, 403 -> "Image provider denied access.";
+                    case 429 -> "Image provider quota or rate limit reached.";
+                    default -> "Image provider declined the request.";
+                });
+            }
+            if (status != 200) throw new ImageGenerationException("UNKNOWN: Image provider outcome is unknown.");
+            return parseResponse(response.body(), request);
+        } catch (ImageGenerationException e) {
+            throw e;
+        } catch (ai.evacortex.nyravio.net.BoundedBodyHandler.ResponseTooLargeException oversized) {
+            throw new ImageGenerationException("Image response exceeds the local download limit. Charges may apply.");
+        } catch (java.io.IOException failure) {
+            throw new ImageGenerationException("UNKNOWN: Image provider outcome is unknown.");
+        } catch (RuntimeException malformed) {
+            throw RasterValidation.invalid();
+        }
+    }
+
+    private HttpRequest prepare(ImageGenerationRequest request, ProviderConnection connection) {
         if (request.style() != null || !compatible(connection, request.modelId()) || !supportedSizes().contains(request.size())
                 || !qualities(request.modelId()).contains(request.quality()) || request.count() < 1 || request.count() > 10
                 || request.prompt() == null || request.prompt().isBlank() || request.prompt().length() > 32000
                 || !List.of("png", "jpeg").contains(request.format())) {
             throw new ImageGenerationException("Invalid image model, connection or options.");
         }
-        boolean local = connection.providerType() == ProviderType.LOCAL;
+
         String endpoint = connection.endpoint(IMAGES_PATH);
-        if (endpointValidator != null) endpointValidator.validate(endpoint, local);
+        if (endpointValidator != null) endpointValidator.validate(endpoint, connection.providerType() == ProviderType.LOCAL);
         var body = objectMapper.createObjectNode().put("model", request.modelId()).put("prompt", request.prompt())
                 .put("size", request.size()).put("n", request.count()).put("quality", request.quality())
                 .put("output_format", request.format());
@@ -137,27 +176,7 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
         var builder = HttpRequest.newBuilder(URI.create(endpoint)).header("Content-Type", "application/json")
                 .timeout(timeout).POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
         applyAuth(builder, connection);
-        try {
-            var response = scheduler == null ? transport.sendBounded(builder.build(), timeout, RESPONSE_LIMIT, local)
-                    : transport.sendBoundedUntil(builder.build(), System.nanoTime() + timeout.toNanos(),
-                            RESPONSE_LIMIT, local, scheduler, abort -> { if (control != null) control.onCancel(abort); });
-            int status = response.statusCode();
-            if (status >= 400 && status < 500 && status != 408) {
-                throw new ImageGenerationException.Refused(switch (status) {
-                    case 401, 403 -> "Image provider denied access.";
-                    case 429 -> "Image provider quota or rate limit reached.";
-                    default -> "Image provider declined the request.";
-                });
-            }
-            if (status != 200) throw new ImageGenerationException("UNKNOWN: Image provider outcome is unknown.");
-            return parseResponse(response.body(), request);
-        } catch (ImageGenerationException e) {
-            throw e;
-        } catch (java.io.IOException failure) {
-            throw new ImageGenerationException("UNKNOWN: Image provider outcome is unknown.");
-        } catch (RuntimeException malformed) {
-            throw RasterValidation.invalid();
-        }
+        return builder.build();
     }
 
     private ImageGenerationResult parseResponse(String raw, ImageGenerationRequest request) {
@@ -167,23 +186,37 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
                 || root.has("output_format") && !request.format().equals(root.path("output_format").asString("")))
             throw RasterValidation.invalid();
         var images = new ArrayList<GeneratedImageData>();
-        int total = 0;
+        // The wire cap includes JSON. Even without overhead 16 MiB of Base64
+        // can represent at most 12 MiB of binary data.
+        boolean oversized = false;
         for (var entry : data) {
             var encoded = entry.path("b64_json");
-            if (!encoded.isString() || encoded.asString().length() > (RasterValidation.MAX_BYTES + 2) / 3 * 4)
-                throw RasterValidation.invalid();
-            byte[] bytes = Base64.getDecoder().decode(encoded.asString());
-            total += bytes.length;
-            if (total > 12 * 1024 * 1024) throw RasterValidation.invalid();
-            var revised = entry.path("revised_prompt");
-            var image = RasterValidation.decode(bytes, request.format(), revised.isString()
-                    && revised.asString().length() <= 32000 ? revised.asString() : null);
-            if (!request.size().equals(image.width() + "x" + image.height())) throw RasterValidation.invalid();
-            images.add(image);
+            if (!encoded.isString()) continue;
+            if (encoded.asString().length() > (RasterValidation.MAX_BYTES + 2) / 3 * 4) {
+                oversized = true;
+                continue;
+            }
+            try {
+                byte[] bytes = Base64.getDecoder().decode(encoded.asString());
+                if (bytes.length > RasterValidation.MAX_BYTES) {
+                    oversized = true;
+                    continue;
+                }
+                var revised = entry.path("revised_prompt");
+                var image = RasterValidation.decode(bytes, request.format(), revised.isString()
+                        && revised.asString().length() <= 32000 ? revised.asString() : null);
+                if (request.size().equals(image.width() + "x" + image.height())) images.add(image);
+            } catch (IllegalArgumentException | ImageGenerationException invalidEntry) {
+                // Independent raster payloads can fail without invalidating their siblings.
+            }
+        }
+        if (images.isEmpty()) {
+            if (oversized) throw new ImageGenerationException("Image exceeds the local file limit. Charges may apply.");
+            throw RasterValidation.invalid();
         }
         var usage = root.path("usage");
         return new ImageGenerationResult(images, tokens(usage.path("input_tokens")), tokens(usage.path("output_tokens")),
-                tokens(usage.path("total_tokens")));
+                tokens(usage.path("total_tokens")), data.size());
     }
 
     private static Long tokens(JsonNode value) {

@@ -93,7 +93,7 @@ class GeneratedImagePostgresTest extends PostgresIntegrationTestBase {
         assertThat(controller.getImage(image, new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(401);
         assertThat(controller.getImage(image, request("other", user)).getStatusCode().value()).isEqualTo(404);
         assertThat(controller.deleteImage(image, request("other", user)).getStatusCode().value()).isEqualTo(404);
-        assertThat(controller.deleteImage(image, other).getStatusCode().value()).isEqualTo(403);
+        assertThat(controller.deleteImage(image, other).getStatusCode().value()).isEqualTo(404);
         assertThatThrownBy(() -> controller.listByThread(thread, 0, 10, other))
                 .isInstanceOf(ThreadNotFoundException.class);
         assertThat(controller.getImage(image, other).getStatusCode().value()).isEqualTo(404);
@@ -154,6 +154,18 @@ class GeneratedImagePostgresTest extends PostgresIntegrationTestBase {
                 java.util.List.of("1024x1024"), "1024x1024", "medium", "", 60, 30, "1", "https://example.org", "local", "png");
     }
 
+    @Test void onlyTheOwnerCanDistinguishAnExplicitRemovalFromAMissingFile() {
+        var owner = request(tenant, user);
+        var other = request(tenant, "another");
+        assertThat(controller.details(image, owner).getBody().image().prompt()).isEqualTo("Sunrise");
+        assertThat(controller.details(image, other).getStatusCode().value()).isEqualTo(404);
+        controller.deleteImage(image, owner);
+        assertThat(controller.getImage(image, owner).getStatusCode().value()).isEqualTo(410);
+        assertThat(controller.details(image, owner).getStatusCode().value()).isEqualTo(404);
+        assertThat(controller.getImage(image, other).getStatusCode().value()).isEqualTo(404);
+        assertThat(controller.getImage(image, request("other", user)).getStatusCode().value()).isEqualTo(404);
+    }
+
     @Test void concurrentReservationsHaveOneWinnerAndDeletionDoesNotRefund() {
         var config = policy(1,1);
         long winners = java.util.stream.IntStream.range(0,6).parallel().filter(i -> {
@@ -169,6 +181,18 @@ class GeneratedImagePostgresTest extends PostgresIntegrationTestBase {
         assertThatThrownBy(() -> quota.reserve(tenant, user, 1, config))
                 .isInstanceOf(ai.evacortex.nyravio.error.RateLimitException.class);
         assertThatThrownBy(() -> quota.reserve(tenant, "another", 1, config))
+                .isInstanceOf(ai.evacortex.nyravio.error.RateLimitException.class);
+    }
+
+    @Test void corruptSiblingDoesNotRefundAPotentiallyBilledImage() {
+        var config = policy(2, 0);
+        var id = quota.reserve(tenant, user, 2, config);
+        var item = new GeneratedImageData(bytes, "image/png", 1, 1, null);
+        quota.received(tenant, id, new ImageGenerationResult(java.util.List.of(item), null, null, null, 2));
+        assertThat(jdbc.queryForObject("""
+                select count(*) from image_dispatch where id=? and state='PARTIAL' and charged=2 and received=1
+                """, Integer.class, id)).isOne();
+        assertThatThrownBy(() -> quota.reserve(tenant, "other", 1, config))
                 .isInstanceOf(ai.evacortex.nyravio.error.RateLimitException.class);
     }
 

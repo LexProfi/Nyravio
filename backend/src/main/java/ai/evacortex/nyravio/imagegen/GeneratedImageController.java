@@ -51,7 +51,8 @@ public class GeneratedImageController {
         }
 
         var content = images.read(imageId, claims.tenantId(), claims.subject());
-        if (content.isEmpty()) return ResponseEntity.notFound().build();
+        if (content.isEmpty()) return ResponseEntity.status(images.removed(imageId, claims.tenantId(), claims.subject())
+                ? HttpStatus.GONE : HttpStatus.NOT_FOUND).cacheControl(org.springframework.http.CacheControl.noStore()).build();
 
         byte[] data = content.get().bytes();
         String contentType = content.get().mimeType();
@@ -67,6 +68,15 @@ public class GeneratedImageController {
         headers.set("Cache-Control", "private, no-store");
 
         return new ResponseEntity<>(data, headers, HttpStatus.OK);
+    }
+
+    @GetMapping("/{imageId}/details")
+    public ResponseEntity<GeneratedImageService.Details> details(@PathVariable String imageId, HttpServletRequest request) {
+        var claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return images.details(imageId, claims.tenantId(), claims.subject())
+                .map(value -> ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(value))
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @GetMapping("/thread/{threadId}")
@@ -93,8 +103,7 @@ public class GeneratedImageController {
         }
 
         return switch (images.delete(imageId, claims.tenantId(), claims.subject())) {
-            case MISSING -> ResponseEntity.notFound().build();
-            case FORBIDDEN -> ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            case MISSING, FORBIDDEN -> ResponseEntity.notFound().build();
             case DELETED -> ResponseEntity.noContent().build();
         };
     }

@@ -85,6 +85,21 @@ class ImageGenerationServiceTest {
         verifyNoInteractions(adapter);
     }
 
+    @Test void releasesOnlyDefiniteRefusalsAndKeepsAnUnknownDispatchCharged() {
+        var target = provider(7,true,policy.endpoint());
+        when(catalogue.getCatalogue()).thenReturn(List.of(target));
+        when(quota.reserve("t","u",1,policy)).thenReturn("local", "uncertain");
+        when(adapter.generate(any(),eq(target))).thenThrow(new ImageGenerationException.Refused("not sent"))
+                .thenThrow(new ImageGenerationException("UNKNOWN: disconnected"));
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> service.generateImages(request("cat", null, 1)))
+                    .isInstanceOf(ImageGenerationException.class);
+        }
+        verify(quota).released("t","local");
+        verify(quota, org.mockito.Mockito.never()).released("t","uncertain");
+        verifyNoInteractions(storage);
+    }
+
     @Test void sendsOriginalPromptOnceAndRetainsMeasuredUsageOnPartialSuccess() {
         var target = provider(7,true,policy.endpoint());
         when(catalogue.getCatalogue()).thenReturn(List.of(target));

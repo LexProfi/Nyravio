@@ -88,7 +88,8 @@ public class ImageGenerationService {
                 if (failure.rejected()) limits.released(req.tenantId(), id);
                 throw failure;
             }
-            if (result.images().isEmpty() || result.images().size() > req.count()) throw RasterValidation.invalid();
+            if (result.images().isEmpty() || result.returnedCount() > req.count()
+                    || result.images().size() > result.returnedCount()) throw RasterValidation.invalid();
             limits.received(req.tenantId(), id, result);
             return storage.save(req, result, id, size, quality);
         } finally {

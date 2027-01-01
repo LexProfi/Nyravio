@@ -38,13 +38,30 @@ class GeneratedImageService {
         this.cleanup = cleanup;
     }
 
-    Optional<Content> read(String imageId, String tenantId, String userId) {
+    record Details(GeneratedImageDto image, String model) {}
+
+    Optional<Details> details(String imageId, String tenantId, String userId) {
+        return authorized(imageId, tenantId, userId)
+                .map(image -> new Details(GeneratedImageDto.from(image), images.model(imageId, tenantId)));
+    }
+
+    boolean removed(String imageId, String tenantId, String userId) {
+        var thread = images.removedFrom(imageId, tenantId, userId);
+        thread.ifPresent(id -> access.require(id, tenantId, userId, java.util.List.of()));
+        return thread.isPresent();
+    }
+
+    private Optional<GeneratedImage> authorized(String imageId, String tenantId, String userId) {
         return images.findByIdAndTenantId(imageId, tenantId)
                 .filter(image -> image.getUserId().equals(userId))
                 .filter(image -> {
                     access.require(image.getThreadId(), tenantId, userId, java.util.Collections.singletonList(image.sourceMetadata()));
                     return true;
-                })
+                });
+    }
+
+    Optional<Content> read(String imageId, String tenantId, String userId) {
+        return authorized(imageId, tenantId, userId)
                 .flatMap(image -> storage.read(image.getStorageReference())
                         .map(bytes -> new Content(bytes, image.getMimeType())));
     }
@@ -60,15 +77,17 @@ class GeneratedImageService {
                 (int) result.getTotalElements());
     }
 
-    Deletion delete(String imageId, String tenantId, String userId) {
+    @org.springframework.transaction.annotation.Transactional
+    public Deletion delete(String imageId, String tenantId, String userId) {
         var image = images.findByIdAndTenantId(imageId, tenantId).orElse(null);
         if (image == null) return Deletion.MISSING;
         if (!image.getUserId().equals(userId)) return Deletion.FORBIDDEN;
 
         access.require(image.getThreadId(), tenantId, userId, java.util.Collections.singletonList(image.sourceMetadata()));
         String path = image.getStorageReference();
+        images.recordRemoval(imageId, image.getThreadId(), tenantId, userId);
         images.delete(image);
-        // The repository transaction has committed unless it joined an enclosing transaction.
+        // Never unlink the raster before the removal marker and metadata deletion commit.
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override

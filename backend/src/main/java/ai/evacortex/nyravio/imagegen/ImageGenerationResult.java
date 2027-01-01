@@ -16,7 +16,12 @@ package ai.evacortex.nyravio.imagegen;
 
 import java.util.List;
 
-public record ImageGenerationResult(List<GeneratedImageData> images, Long inputTokens, Long outputTokens, Long totalTokens) {
+public record ImageGenerationResult(List<GeneratedImageData> images, Long inputTokens, Long outputTokens, Long totalTokens,
+                                    int returnedCount) {
+    public ImageGenerationResult(List<GeneratedImageData> images, Long inputTokens, Long outputTokens, Long totalTokens) {
+        this(images, inputTokens, outputTokens, totalTokens, images.size());
+    }
+
     public ImageGenerationResult(List<GeneratedImageData> images) {
         this(images, null, null, null);
     }

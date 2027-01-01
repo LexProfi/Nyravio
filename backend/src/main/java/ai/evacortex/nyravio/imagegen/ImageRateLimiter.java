@@ -82,10 +82,11 @@ public class ImageRateLimiter {
     }
 
     void received(String tenant, String id, ImageGenerationResult result) {
+        // A provider may have billed even the entries that failed local raster validation.
         int count = result.images().size();
         jdbc.update("""
                 update image_dispatch set charged=?,received=?,input_tokens=?,output_tokens=?,total_tokens=?,
                   state=case when requested=? then 'RECEIVED' else 'PARTIAL' end where tenant_id=? and id=?
-                """, count, count, result.inputTokens(), result.outputTokens(), result.totalTokens(), count, tenant, id);
+                """, result.returnedCount(), count, result.inputTokens(), result.outputTokens(), result.totalTokens(), count, tenant, id);
     }
 }

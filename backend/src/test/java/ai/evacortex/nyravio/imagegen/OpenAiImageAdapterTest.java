@@ -119,6 +119,24 @@ class OpenAiImageAdapterTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void keepsValidSiblingsWithoutRepeatingGeneration() throws Exception {
+        var png = Base64.getEncoder().encodeToString(createMinimalPng());
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.body()).thenReturn("""
+                {"data":[{"b64_json":"%s"},{"b64_json":"!"},{"b64_json":"%s"}],"usage":{"total_tokens":41}}
+                """.formatted(png, png));
+        doReturn(response).when(transport).sendBounded(any(), any(), anyInt(), anyBoolean());
+        var result = adapter.generate(new ImageGenerationRequest("test", "1024x1024", "medium",
+                null, 3, "gpt-image-2.6-flare"), connection());
+        assertThat(result.images()).hasSize(2);
+        assertThat(result.returnedCount()).isEqualTo(3);
+        assertThat(result.totalTokens()).isEqualTo(41);
+        org.mockito.Mockito.verify(transport).sendBounded(any(), any(), anyInt(), anyBoolean());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void throwsOnApiError() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(429);
@@ -283,6 +301,65 @@ class OpenAiImageAdapterTest {
 
         verify(transport).sendBounded(
                 any(HttpRequest.class), any(Duration.class), anyInt(), eq(true));
+    }
+
+    private static String paddedPng(int size) throws Exception {
+        byte[] original = createMinimalPng();
+        var buffer = java.nio.ByteBuffer.allocate(size);
+        int length = size - original.length - 12;
+        buffer.put(original, 0, 33).putInt(length).putInt(0x6e795241);
+        var crc = new java.util.zip.CRC32();
+        crc.update(buffer.array(), 37, length + 4);
+        buffer.position(41 + length).putInt((int) crc.getValue()).put(original, 33, original.length - 33);
+        return Base64.getEncoder().encodeToString(buffer.array());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void accountsForBase64AndJsonOverheadWithoutSplittingRequests() throws Exception {
+        var request = new ImageGenerationRequest("test", "1024x1024", "auto", null, 2, "gpt-image-2.6-sunburst");
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        int mib = 1024 * 1024;
+        String pair = """
+                {"data":[{"b64_json":"%s"},{"b64_json":"%s"}]}
+                """;
+        when(response.body()).thenReturn(pair.formatted(paddedPng(8 * mib), paddedPng(4 * mib - 256)),
+                pair.formatted(paddedPng(8 * mib + 1), ""));
+        doReturn(response).when(transport).sendBounded(any(), any(), eq(16 * mib), anyBoolean());
+        assertThat(adapter.generate(request, connection()).images()).hasSize(2);
+        assertThatThrownBy(() -> adapter.generate(request, connection())).hasMessageContaining("local file limit");
+        var raw = new java.io.ByteArrayInputStream(new byte[16 * mib + 1]);
+        var stream = ai.evacortex.nyravio.net.BoundedBodyHandler.bounded(raw, 16 * mib);
+        assertThatThrownBy(() -> stream.transferTo(java.io.OutputStream.nullOutputStream()))
+                .isInstanceOf(ai.evacortex.nyravio.net.BoundedBodyHandler.ResponseTooLargeException.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void acceptsTenJpegsInOneRequestAndClassifiesWireOverflowLocally() throws Exception {
+        var request = new ImageGenerationRequest("sea", "1024x1024", "auto", null, 10,
+                "gpt-image-2.6-flare", 60, "jpeg", null);
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        var entry = "{\"b64_json\":\"" + Base64.getEncoder().encodeToString(raster("jpeg")) + "\"}";
+        when(response.body()).thenReturn("{\"data\":[" + String.join(",", java.util.Collections.nCopies(10, entry)) + "]}");
+        var overflow = ai.evacortex.nyravio.net.BoundedBodyHandler.bounded(
+                new java.io.ByteArrayInputStream(new byte[2]), 1);
+        doReturn(response).doAnswer(invocation -> overflow.readAllBytes()).when(transport)
+                .sendBounded(any(), any(), eq(16 * 1024 * 1024), anyBoolean());
+        assertThat(adapter.generate(request, connection()).images()).hasSize(10);
+        assertThatThrownBy(() -> adapter.generate(request, connection())).hasMessageContaining("local download limit");
+        org.mockito.Mockito.verify(transport, org.mockito.Mockito.times(2))
+                .sendBounded(any(), any(), anyInt(), anyBoolean());
+    }
+
+    @Test
+    void localValidationRefusesBeforeDispatch() {
+        var request = new ImageGenerationRequest("test", "1024x1024", "max", null, 1, "gpt-image-2");
+        assertThatThrownBy(() -> adapter.generate(request, connection()))
+                .isInstanceOf(ImageGenerationException.Refused.class);
+        org.mockito.Mockito.verifyNoInteractions(transport);
     }
 
     private static ProviderConnection connection() {
