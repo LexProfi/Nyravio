@@ -67,7 +67,7 @@ class ImageStorage {
             entries.add(new ImageGenerationResultEntry(record.getId(), path, image.mimeType(),
                     image.width(), image.height(), image.data().length, null));
         }
-        jdbc.batchUpdate("insert into image_cleanup(path,due_at) values (?,current_timestamp + interval '1 hour')",
+        jdbc.batchUpdate("insert into image_cleanup(path,due_at) values (?,current_timestamp + interval '1' hour)",
                 paths, paths.size(), (ps, path) -> ps.setString(1, path));
         try {
             for (int i = 0; i < paths.size(); i++) files.write(paths.get(i), result.images().get(i).data());
@@ -75,15 +75,17 @@ class ImageStorage {
                 access.require(request.threadId(), request.tenantId(), request.userId(),
                         java.util.Collections.singletonList(request.sourceMetadata()));
                 images.saveAllAndFlush(records);
-                for (var path : paths) {
-                    if (jdbc.update("delete from image_cleanup where path=? and due_at>current_timestamp", path) != 1)
+                for (int i = 0; i < paths.size(); i++) {
+                    if (jdbc.update("update image_cleanup set image_id=?,due_at=current_timestamp "
+                            + "where path=? and image_id is null and due_at>current_timestamp",
+                            records.get(i).getId(), paths.get(i)) != 1)
                         throw new ImageGenerationException("Image staging expired.");
                 }
             });
         } catch (RuntimeException failure) {
             // A lost commit acknowledgement must never delete a committed file.
             for (var path : paths) {
-                jdbc.update("update image_cleanup set due_at=current_timestamp where path=?", path);
+                jdbc.update("update image_cleanup set due_at=current_timestamp where path=? and image_id is null", path);
                 remove(path);
             }
             throw new ImageGenerationException("Generated images could not be stored.");
@@ -93,15 +95,15 @@ class ImageStorage {
 
     @Scheduled(initialDelay = 60000, fixedDelay = 60000)
     void clean() {
-        jdbc.queryForList("select path from image_cleanup where due_at<=current_timestamp order by due_at limit 50",
+        jdbc.queryForList("select path from image_cleanup where image_id is null and due_at<=current_timestamp order by due_at limit 50",
                 String.class).forEach(this::remove);
     }
 
     void remove(String path) {
         try {
-            if (jdbc.update("update image_cleanup set due_at=current_timestamp + interval '5 minutes' "
-                    + "where path=? and due_at<=current_timestamp", path) == 0) return;
-            if (files.delete(path) || !files.exists(path)) jdbc.update("delete from image_cleanup where path=?", path);
+            if (jdbc.update("update image_cleanup set due_at=current_timestamp + interval '5' minute "
+                    + "where path=? and image_id is null and due_at<=current_timestamp", path) == 0) return;
+            if (files.delete(path) || !files.exists(path)) jdbc.update("delete from image_cleanup where path=? and image_id is null", path);
         } catch (RuntimeException retryLater) {
             org.slf4j.LoggerFactory.getLogger(ImageStorage.class).warn("Image cleanup deferred");
         }

@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.imagegen;
 
 import ai.evacortex.nyravio.error.RateLimitException;
 import java.sql.Timestamp;
+import org.springframework.jdbc.core.ConnectionCallback;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -35,7 +36,15 @@ public class ImageRateLimiter {
     @Transactional
     public String reserve(String tenant, String user, int count, ImageGenerationConfig config) {
         jdbc.queryForObject("select id from tenants where id=? for update", String.class, tenant);
-        Instant now = jdbc.queryForObject("select clock_timestamp()", Timestamp.class).toInstant();
+        Instant now = jdbc.execute((ConnectionCallback<Instant>) connection -> {
+            // PostgreSQL current_timestamp is frozen before the tenant lock wait.
+            boolean postgres = "PostgreSQL".equals(connection.getMetaData().getDatabaseProductName());
+            try (var statement = connection.createStatement();
+                 var result = statement.executeQuery(postgres ? "select clock_timestamp()" : "select current_timestamp")) {
+                result.next();
+                return result.getTimestamp(1).toInstant();
+            }
+        });
         check(tenant, null, count, config.dailyQuotaPerTenant(), now, Duration.ofDays(1));
         check(tenant, user, count, config.hourlyLimitPerUser(), now, Duration.ofHours(1));
         String id = UUID.randomUUID().toString();

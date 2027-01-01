@@ -68,6 +68,7 @@ class GeneratedImagePostgresTest extends PostgresIntegrationTestBase {
         var entity = new GeneratedImage(tenant, thread, user, path, "Sunrise", "provider");
         entity.setMimeType("image/png");
         image = images.save(entity).getId();
+        jdbc.update("insert into image_cleanup(path,image_id,due_at) values (?,?,current_timestamp)", path, image);
     }
 
     @AfterEach
@@ -198,6 +199,19 @@ class GeneratedImagePostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Autowired ImageAccess access;
+
+    @Test void storedFilesAreProtectedUntilTheirConversationIsDeleted() {
+        var request = new ImageGenerationServiceRequest("test", null, null, null, 1, tenant, user, thread,
+                null, policy(0,0), null, null);
+        var result = new ImageGenerationResult(java.util.List.of(new GeneratedImageData(bytes,"image/png",1,1,null)));
+        var saved = persistence.save(request,result,quota.reserve(tenant,user,1,policy(0,0)),"1024x1024","auto");
+        var item = images.findById(saved.entries().getFirst().imageId()).orElseThrow();
+        persistence.clean();
+        assertThat(storage.exists(item.getStorageReference())).isTrue();
+        threads.deleteById(thread);
+        persistence.clean();
+        assertThat(storage.exists(item.getStorageReference())).isFalse();
+    }
 
     @Test void failedWritesAndMetadataRollbackHaveRetryableCleanup() {
         var request = new ImageGenerationServiceRequest("test", null, null, null, 2, tenant, user, thread,

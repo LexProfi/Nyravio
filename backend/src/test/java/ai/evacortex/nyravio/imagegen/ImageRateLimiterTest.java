@@ -27,7 +27,7 @@ class ImageRateLimiterTest {
     @Test void usesRollingExpiryInsteadOfRestartingTheWindow() {
         var jdbc = mock(JdbcTemplate.class);
         var now = Instant.now();
-        when(jdbc.queryForObject("select clock_timestamp()",Timestamp.class)).thenReturn(Timestamp.from(now));
+        doReturn(now).when(jdbc).execute(any(org.springframework.jdbc.core.ConnectionCallback.class));
         when(jdbc.queryForObject(startsWith("select max("),eq(Timestamp.class),any(Object[].class)))
                 .thenReturn(Timestamp.from(now.minusSeconds(86390)));
         assertThatThrownBy(() -> new ImageRateLimiter(jdbc).reserve("t","u",1,ImageGenerationConfig.defaults()))
