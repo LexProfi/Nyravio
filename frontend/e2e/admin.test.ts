@@ -787,7 +787,7 @@ test.describe('Admin — config sections checkbox interaction', () => {
 						enabled: true,
 						provider: 'brave',
 						credential: { $secret: 'redacted' },
-						toolModeEnabled: true,
+						toolModeEnabled: false,
 						pipelineModeEnabled: true
 					}
 				}
@@ -800,6 +800,7 @@ test.describe('Admin — config sections checkbox interaction', () => {
 			return route.fulfill({ json: { success: true, message: 'Search returned a valid result.' } });
 		});
 		await goToAdminAndExpand(page, 'Web Search');
+		await expect(page.getByLabel('Allow model searches')).not.toBeChecked();
 		const check = page.getByRole('button', { name: 'Test saved provider' });
 		await expect(check).toBeEnabled();
 		await expect(page.getByText('Pipeline mode', { exact: true })).toHaveCount(0);

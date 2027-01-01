@@ -123,3 +123,25 @@ it('keeps locators out of the unsaved preview without rendering HTML', () => {
 		'A [Document source] <svg>'
 	);
 });
+
+it('counts usable matches separately from delivered and cited fragments of one URL', () => {
+	const web = [1, 2].map((index) => ({
+		index,
+		title: String(index),
+		url: 'https://example.org',
+		domain: 'example.org',
+		content: String(index)
+	}));
+	const evidence = webEvidence(web, 'data-citation="2"', {
+		...trace,
+		web,
+		activity: [
+			{ ...action, returned: 10, found: 8 },
+			{ ...action, returned: 2, found: 2, position: 'AFTER' }
+		]
+	});
+	expect(evidence.returned).toBe(10);
+	expect(evidence.found).toBe(8);
+	expect(evidence.cited).toEqual([web[1]]);
+	expect(evidence.other).toEqual([web[0]]);
+});

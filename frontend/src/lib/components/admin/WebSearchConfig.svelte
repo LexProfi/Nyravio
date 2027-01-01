@@ -165,9 +165,9 @@
 		saving = true;
 		try {
 			const credTrimmed = credential.trim();
-			if (enabled && toolModeEnabled && needsCredential && !credTrimmed)
+			if (enabled && needsCredential && !credTrimmed)
 				throw new Error('Enter a new credential reference for this provider.');
-			if (enabled && toolModeEnabled && showSelfHostedUrl && !selfHostedUrl.trim())
+			if (enabled && showSelfHostedUrl && !selfHostedUrl.trim())
 				throw new Error('Enter the SearXNG base URL.');
 
 			const value: WebSearchConfig = {
@@ -223,7 +223,7 @@
 						<span class="toggle-text">Web search enabled</span>
 					</label>
 					<p class="form-hint" id="ws-enabled-hint">
-						Allow the assistant to search the web for current information. Disabled by default.
+						Enable the integration and let administrators test the saved provider.
 					</p>
 				</div>
 
@@ -307,8 +307,8 @@
 						<span class="toggle-text">Allow model searches</span>
 					</label>
 					<p class="form-hint" id="ws-tool-hint">
-						Models with tool support can send focused queries to this provider. Each search may
-						incur charges. Messages are never forwarded automatically.
+						When web search is enabled, allow tool-capable models to send focused queries. Each
+						search may incur charges. Messages are never forwarded automatically.
 					</p>
 				</div>
 			</div>
@@ -389,7 +389,7 @@
 				</div>
 			</div>
 
-			{#if enabled && toolModeEnabled}
+			{#if enabled}
 				<div class="form-row">
 					<Button
 						variant="secondary"

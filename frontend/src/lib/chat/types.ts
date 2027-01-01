@@ -105,6 +105,7 @@ export interface ResponseProvenance {
 		round: number | null;
 		durationMs: number | null;
 		found: number;
+		returned?: number | null;
 	}[];
 	limited: boolean;
 }

@@ -8,6 +8,11 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Web search
+
+- Preserve separate citations for different snippets from the same page. Results skipped for space no longer exhaust later searches.
+- Administrators can test a saved connection before granting models access. SearXNG checks explain both possible access restrictions and the JSON format requirement on HTTP 403.
+
 ### Security
 
 - [Web search](docs/WEB_SEARCH.md) now uses model-generated queries only. Switching providers clears the previous credential. Review existing references and explicitly allow model searches when upgrading from pre-search alone.
