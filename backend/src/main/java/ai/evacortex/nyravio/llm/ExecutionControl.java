@@ -53,7 +53,11 @@ public final class ExecutionControl {
             var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
             var stop = cancellation.materialize().doOnNext(signal -> failure.set(signal.isOnError()
                     ? signal.getThrowable() : new java.util.concurrent.CancellationException("Execution cancelled")));
-            return source.takeUntilOther(stop).concatWith(reactor.core.publisher.Flux.defer(() ->
+            // takeUntilOther subscribes to both publishers even if stop terminated synchronously.
+            // Do not enter a deferred provider dispatch for an already cancelled execution.
+            var guarded = reactor.core.publisher.Flux.defer(() ->
+                    failure.get() == null ? source : reactor.core.publisher.Flux.<T>empty());
+            return guarded.takeUntilOther(stop).concatWith(reactor.core.publisher.Flux.defer(() ->
                     failure.get() == null ? reactor.core.publisher.Flux.empty()
                             : reactor.core.publisher.Flux.error(failure.get())));
         });
@@ -74,8 +78,10 @@ public final class ExecutionControl {
             // Subscribe to notifications before reading durable state, closing the admission race.
             return reactor.core.publisher.Flux.merge(
                     // Notifications must leave the publisher's afterCommit transaction before cleanup.
-                    events.asFlux().filter(key::equals)
-                            .publishOn(reactor.core.scheduler.Schedulers.boundedElastic(), 1),
+                    // Schedule only an actual notification. An asynchronous queue drain at subscription
+                    // can race the synchronous durable check in merge.
+                    events.asFlux().filter(key::equals).next()
+                            .publishOn(reactor.core.scheduler.Schedulers.boundedElastic()),
                     reactor.core.publisher.Mono.fromCallable(snapshot.wrap(() -> active.getAsBoolean()))
                             .filter(value -> !value).map(ignored -> key),
                     reactor.core.publisher.Flux.interval(checkInterval)

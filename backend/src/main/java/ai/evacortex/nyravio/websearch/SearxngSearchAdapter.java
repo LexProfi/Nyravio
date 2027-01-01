@@ -22,9 +22,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,10 +36,10 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
             LoggerFactory.getLogger(SearxngSearchAdapter.class);
 
     private static final String PROVIDER_NAME = "searxng";
-    private static final Duration DEFAULT_CONNECT_TIMEOUT =
-            Duration.ofSeconds(5);
 
     private final ObjectMapper objectMapper;
+    @org.springframework.beans.factory.annotation.Value("${nyravio.web-search.allow-private-networks:false}")
+    private boolean allowPrivate;
     private final SsrfSafeTransport transport;
     private final OutboundEndpointValidator endpointValidator;
 
@@ -68,14 +65,17 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
     }
 
     @Override
-    public List<WebSearchResult> search(WebSearchRequest request) {
+    public SearchResults search(WebSearchRequest request) {
         try {
             if (request.baseUrl() == null || request.baseUrl().isBlank()) {
                 log.warn("SearXNG base URL not configured");
                 throw new SearchFailure(SearchFailure.Kind.UNAVAILABLE);
             }
 
-            endpointValidator.validate(request.baseUrl());
+            URI base = URI.create(request.baseUrl());
+            if (base.getRawQuery() != null || base.getRawUserInfo() != null || base.getRawFragment() != null)
+                throw new SearchFailure(SearchFailure.Kind.POLICY);
+            endpointValidator.validate(request.baseUrl(), allowPrivate);
 
             String encoded = URLEncoder.encode(
                     request.query(), StandardCharsets.UTF_8);
@@ -90,11 +90,9 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = transport.sendBounded(
-                    httpRequest,
-                    Duration.ofSeconds(request.timeoutSeconds()),
-                    2_097_152);
+            HttpResponse<String> response = request.send(transport, httpRequest, 2_097_152, allowPrivate);
 
+            if (response.statusCode() == 403) throw new SearchFailure(SearchFailure.Kind.SEARXNG_FORBIDDEN);
             SearchFailure.checkStatus(response.statusCode());
 
             return parseResponse(
@@ -105,7 +103,7 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
         }
     }
 
-    private List<WebSearchResult> parseResponse(String responseBody,
+    private SearchResults parseResponse(String responseBody,
                                                  int maxResults,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
@@ -117,31 +115,11 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
             throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
 
-        List<WebSearchResult> output = new ArrayList<>();
-        for (JsonNode item : results) {
-            if (output.size() >= maxResults) {
-                break;
-            }
-            String title = textOrEmpty(item, "title");
-            String url = textOrEmpty(item, "url");
-            String content = TavilySearchAdapter.truncate(
-                    textOrEmpty(item, "content"), maxContentLength);
-            output.add(new WebSearchResult(title, url, content));
-        }
-        return Collections.unmodifiableList(output);
+        if (results.isEmpty() && root.path("unresponsive_engines").isArray()
+                && !root.path("unresponsive_engines").isEmpty()) throw new SearchFailure(SearchFailure.Kind.UNAVAILABLE);
+        return SearchResults.read(results, maxResults, maxContentLength, "url", "content");
     }
-
-    private static String textOrEmpty(JsonNode node, String field) {
-        JsonNode child = node.get(field);
-        if (child != null && child.isString()) {
-            return child.asString();
-        }
-        return "";
-    }
-
     private static String stripTrailingSlash(String url) {
-        return url.endsWith("/")
-                ? url.substring(0, url.length() - 1) : url;
+        return url.strip().replaceFirst("/+$", "");
     }
-
 }

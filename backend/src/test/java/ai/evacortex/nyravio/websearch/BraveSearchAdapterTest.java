@@ -69,7 +69,7 @@ class BraveSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "brave-token", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         assertThat(results).hasSize(1);
         assertThat(results.getFirst().title()).isEqualTo("Brave Result");
@@ -107,7 +107,7 @@ class BraveSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "token", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         assertThat(results).isEmpty();
     }

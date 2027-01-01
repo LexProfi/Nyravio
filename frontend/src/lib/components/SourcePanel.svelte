@@ -283,8 +283,9 @@
 					{#if sources.length || evidence.found}
 						<strong
 							>Web · {proof
-								? evidence.found +
-									' found · ' +
+								? (evidence.returned == null
+										? evidence.found + ' found · '
+										: evidence.returned + ' returned · ' + evidence.found + ' usable · ') +
 									sources.length +
 									' provided · ' +
 									evidence.final.size +

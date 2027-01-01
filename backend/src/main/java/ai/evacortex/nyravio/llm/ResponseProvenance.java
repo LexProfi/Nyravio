@@ -28,7 +28,11 @@ import tools.jackson.databind.ObjectMapper;
 public final class ResponseProvenance {
     public record Web(int index, String url, String title, String content) {}
     public enum PrefixPosition { WITHIN, AFTER, UNKNOWN }
-    public record Activity(String operation, String outcome, Integer round, Long durationMs, int found, PrefixPosition position) {
+    public record Activity(String operation, String outcome, Integer round, Long durationMs, int found, PrefixPosition position,
+                           Integer returned) {
+        public Activity(String operation, String outcome, Integer round, Long durationMs, int found, PrefixPosition position) {
+            this(operation, outcome, round, durationMs, found, position, null);
+        }
         public Activity(String operation, String outcome, int round, Long durationMs, int found) {
             this(operation, outcome, round, durationMs, found, null);
         }
@@ -81,8 +85,18 @@ public final class ResponseProvenance {
                 ? "server:" + server.group(1).strip() : "action";
     }
 
-    private final Map<String, Web> sources = new LinkedHashMap<>();
-    private final Map<String, List<Integer>> searches = new LinkedHashMap<>();
+    private final ai.evacortex.nyravio.websearch.WebSearchTurn searchTurn =
+            new ai.evacortex.nyravio.websearch.WebSearchTurn();
+
+    public ai.evacortex.nyravio.websearch.WebSearchTurn searchTurn() { return searchTurn; }
+
+    private record Fragment(String url, String title, String text) {}
+    private record Search(List<Integer> ids, int usable, Integer returned) {
+        static final Search EMPTY = new Search(List.of(), 0, null);
+    }
+
+    private final Map<Fragment, Web> sources = new LinkedHashMap<>();
+    private final Map<String, Search> searches = new LinkedHashMap<>();
     private final Map<String, SearchFailure.Kind> searchFailures = new LinkedHashMap<>();
     private final Map<String, Document> documents = new LinkedHashMap<>();
     private final Map<String, Conversation> conversations = new LinkedHashMap<>();
@@ -93,10 +107,15 @@ public final class ResponseProvenance {
     private String project;
     private int number;
 
-    /** The caller key is null for the pre-dispatch search, otherwise the tool call id. */
+    /** Null keys are reserved for historical pre-dispatch evidence. */
     public synchronized String format(String key, List<WebSearchResult> hits) {
+        return format(key, hits, hits.size());
+    }
+
+    public synchronized String format(String key, List<WebSearchResult> hits, int returned) {
         List<Integer> ids = new ArrayList<>();
         List<String> blocks = new ArrayList<>();
+        int remaining = 8192;
         for (var hit : hits) {
             URI uri;
             try {
@@ -107,36 +126,48 @@ public final class ResponseProvenance {
             if (uri.getHost() == null || uri.getUserInfo() != null || hit.url().length() > 2048
                     || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) continue;
             String url = uri.normalize().toString();
-            if (!sources.containsKey(url) && sources.size() >= 40) {
-                limited = true;
-                continue;
-            }
+            String title = clean(hit.title(), 200);
             String text = clean(hit.content(), 8192);
-            Web source = sources.computeIfAbsent(url, u -> new Web(sources.size() + 1, u,
-                    clean(hit.title(), 200).isBlank() ? uri.getHost() : clean(hit.title(), 200), clean(text, 384)));
+            var fragment = new Fragment(url, title.isBlank() ? uri.getHost() : title, text);
+            Web source = sources.get(fragment);
+            if (source == null) {
+                if (sources.size() >= 40) continue;
+                source = new Web(sources.size() + 1, url, fragment.title(), clean(text, 384));
+            }
             if (ids.contains(source.index())) continue;
+            String block = header(source) + text;
+            if (block.length() + 2 > remaining) continue;
+            // A skipped block must not reserve a citation number or exhaust later searches.
+            sources.putIfAbsent(fragment, source);
             ids.add(source.index());
-            blocks.add("[" + source.index() + "] " + source.title() + "\nURL: " + url + "\n" + text);
+            blocks.add(block);
+            remaining -= block.length() + 2;
         }
-        if (blocks.isEmpty() && !hits.isEmpty()) {
-            throw new SearchFailure(
-                    SearchFailure.Kind.INVALID_RESPONSE);
-        }
-        if (searches.size() < 128) searches.put(key, ids);
+        if (searches.size() < 128) searches.put(key, new Search(ids, hits.size(), returned));
         else limited = true;
+        if (hits.isEmpty()) return "No web search results found for the query.";
+        if (blocks.isEmpty()) throw new SearchFailure(SearchFailure.Kind.SOURCE_LIMIT);
         return String.join("\n\n", blocks);
     }
 
+    private static String header(Web source) {
+        return "[" + source.index() + "] " + source.title() + "\nURL: " + source.url() + "\n";
+    }
+
     private static String clean(String text, int max) {
-        return text == null ? "" : text.substring(0, Math.min(text.length(), max)).replaceAll("[\\p{Cntrl}]+", " ");
+        return text == null ? "" : text.substring(0, text.offsetByCodePoints(0, Math.min(text.codePointCount(0, text.length()), max))).replaceAll("[\\p{Cntrl}]+", " ");
     }
 
     public synchronized void activity(String name, String outcome, Long duration, int found) {
+        activity(name, outcome, duration, found, null);
+    }
+
+    private void activity(String name, String outcome, Long duration, int found, Integer returned) {
         if (operations.size() >= 128) {
             limited = true;
             return;
         }
-        operations.add(new Activity(operation(name), outcome, number, duration, found));
+        operations.add(new Activity(operation(name), outcome, number, duration, found, null, returned));
     }
 
     public synchronized void searchFailed(String key, SearchFailure.Kind kind) {
@@ -147,7 +178,7 @@ public final class ResponseProvenance {
         String outcome = switch (result) {
             case ToolCallResult.Denied d -> switch (d.reason()) {
                 case "Tool approval expired" -> "expired";
-                case "Sequence cancelled before execution" -> "skipped";
+                case "Sequence cancelled before execution", "Duplicate search skipped" -> "skipped";
                 case "Tool execution was rejected by user" -> "declined";
                 case "Tool execution was cancelled", "Tool execution cancelled" -> "cancelled";
                 default -> "denied";
@@ -157,12 +188,13 @@ public final class ResponseProvenance {
             case ToolCallResult.ApprovalPending ignored -> "unknown";
             default -> "completed";
         };
+        Search search = searches.getOrDefault(result.toolCallId(), Search.EMPTY);
         if ("web_search".equals(result.toolName())) {
             var failure = searchFailures.remove(result.toolCallId());
             if (result instanceof ToolCallResult.Failure && failure != null) {
                 outcome = failure.name().toLowerCase(java.util.Locale.ROOT);
             }
-            if (result instanceof ToolCallResult.Success && searches.getOrDefault(result.toolCallId(), List.of()).isEmpty()) {
+            if (result instanceof ToolCallResult.Success && search.ids().isEmpty()) {
                 outcome = "empty";
             }
         }
@@ -174,7 +206,7 @@ public final class ResponseProvenance {
         if (operations.size() < 128 && result.toolCallId() != null) recordedCalls.putIfAbsent(result.toolCallId(), operations.size());
         long elapsed = (System.nanoTime() - start) / 1_000_000;
         activity(result.toolName(), outcome, approval || result instanceof ToolCallResult.Denied ? null : elapsed,
-                searches.getOrDefault(result.toolCallId(), List.of()).size());
+                search.usable(), search.returned());
     }
 
     private static String memoryOutcome(String content) {
@@ -208,10 +240,12 @@ public final class ResponseProvenance {
         for (var m : request.messages()) {
             if ((m.role() == LlmRole.TOOL && m.toolCallId() != null)
                     || "nyravio.web_search".equals(m.name())) {
-                for (int id : searches.getOrDefault(m.toolCallId(), List.of())) {
-                    for (Web entry : sources.values()) {
-                        if (entry.index() == id && m.content() != null && m.content().contains(
-                                "[" + id + "] " + entry.title() + "\nURL: " + entry.url() + "\n")) delivered.add(id);
+                var search = searches.getOrDefault(m.toolCallId(), Search.EMPTY);
+                for (var entry : sources.entrySet()) {
+                    Web source = entry.getValue();
+                    if (search.ids().contains(source.index()) && m.content() != null
+                            && m.content().contains(header(source) + entry.getKey().text())) {
+                        delivered.add(source.index());
                     }
                 }
             }

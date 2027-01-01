@@ -163,4 +163,42 @@ class AdminSettingsPostgresTest extends PostgresIntegrationTestBase {
         }
         assertThat(audit.recentHistory(tenant, AuditResourceType.SETTING, "web_search")).hasSize(1);
     }
+
+    @Test
+    void providerChangeCannotReuseEncryptedSearchCredentials() {
+        tenant();
+        String key = "web_search";
+        var initial = mapper.createObjectNode().put("provider", "tavily").put("credential", "env:SYNTHETIC")
+                .put("enabled", true).put("toolModeEnabled", true);
+        var saved = service.update(key, new AdminConfigRequest(initial, null, "absent"), "owner");
+        var change = mapper.createObjectNode().put("provider", "brave");
+        assertThatThrownBy(() -> service.update(key, new AdminConfigRequest(change, null, saved.version()), "owner"))
+                .isInstanceOf(ConfigValidationException.class);
+        assertThat(config.read(key).orElseThrow().path("provider").asString()).isEqualTo("tavily");
+        change.put("enabled", false);
+        service.update(key, new AdminConfigRequest(change, null, saved.version()), "owner");
+        assertThat(config.read(key).orElseThrow().has("credential")).isFalse();
+    }
+
+    @Autowired
+    private ai.evacortex.nyravio.websearch.WebSearchService search;
+
+    @Test
+    void savedIntegrationNeverImplicitlyEnablesModelSearch() {
+        tenant();
+        String version = "absent";
+        for (boolean enabled : new boolean[]{false, true}) {
+            for (boolean allow : new boolean[]{true, false}) {
+                var value = mapper.createObjectNode().put("provider", "searxng")
+                        .put("selfHostedUrl", "https://example.org").put("enabled", enabled).put("toolModeEnabled", allow);
+                version = service.update("web_search", new AdminConfigRequest(value, null, version), "owner").version();
+                var saved = search.resolveConfig();
+                assertThat(saved.enabled()).isEqualTo(enabled);
+                assertThat(saved.toolModeEnabled()).isEqualTo(allow);
+                assertThat(search.available(saved)).isEqualTo(enabled && allow);
+            }
+        }
+        service.reset("web_search", "owner", version);
+        assertThat(search.resolveConfig().usable()).isFalse();
+    }
 }

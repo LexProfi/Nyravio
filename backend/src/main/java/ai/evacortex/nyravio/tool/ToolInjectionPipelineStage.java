@@ -125,7 +125,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
 
     private List<ToolDefinition> discoverTools(ProviderRoute route, ChatCompletionRequest request,
                                                KnowledgeRetrievalMode mode, List<ToolDefinition> existing) {
-        List<ToolDefinition> builtIn = filterByWebSearchMode(registry.toolDefinitions())
+        List<ToolDefinition> builtIn = filterByWebSearchMode(registry.toolDefinitions(), request)
                 .stream().filter(tool -> registry.handler(tool.name())
                         .map(handler -> handler.availableFor(request, route)).orElse(true)).toList();
         boolean shared = existing == null || existing.stream().anyMatch(tool ->
@@ -161,11 +161,12 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     }
 
     private List<ToolDefinition> filterByWebSearchMode(
-            List<ToolDefinition> builtIn) {
+            List<ToolDefinition> builtIn, ChatCompletionRequest request) {
         try {
             WebSearchConfig config =
                     webSearchService.resolveConfig();
-            if (!config.enabled() || !config.toolModeEnabled()) {
+            var trace = request.metadata() == null ? null : request.metadata().provenance();
+            if (trace == null || !trace.searchTurn().bind(config) || !webSearchService.available(config)) {
                 return builtIn.stream()
                         .filter(t -> !WebSearchToolHandler.TOOL_NAME
                                 .equals(t.name()))

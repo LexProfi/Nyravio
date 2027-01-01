@@ -448,7 +448,6 @@ export interface WebSearchConfig {
 	maxQueryLength?: number;
 	maxContentLength?: number;
 	toolModeEnabled?: boolean;
-	pipelineModeEnabled?: boolean;
 }
 
 export interface SystemPromptCascadeConfig {

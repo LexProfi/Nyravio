@@ -127,7 +127,7 @@ final class PartialEvidence {
                     ? index.actions().get(i) : null;
             activity.add(new Activity(a.operation(), a.outcome(), a.round(), a.durationMs(), a.found(),
                     offset == null ? PrefixPosition.UNKNOWN
-                            : offset >= length ? PrefixPosition.AFTER : PrefixPosition.WITHIN));
+                            : offset >= length ? PrefixPosition.AFTER : PrefixPosition.WITHIN, a.returned()));
         }
         // Cancellation can suppress the result event after a durable dispatch. Never retry it.
         for (var row : ledger) {
@@ -138,7 +138,7 @@ final class PartialEvidence {
                 if (changed) {
                     var prior = activity.get(position);
                     activity.set(position, new Activity(prior.operation(), "completed", prior.round(),
-                            prior.durationMs(), prior.found(), prior.position()));
+                            prior.durationMs(), prior.found(), prior.position(), prior.returned()));
                 }
                 continue;
             }

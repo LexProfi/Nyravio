@@ -67,11 +67,21 @@ export function groupContext(context: AnswerContext, final: number) {
 export function webEvidence(web: WebSource[], html: string, proof?: ResponseProvenance) {
 	const markers = new Set(Array.from(html.matchAll(/data-citation="(\d+)"/g), (m) => Number(m[1])));
 	const final = new Set(proof?.rounds.at(-1)?.web);
+	const searches =
+		proof?.activity.filter(
+			(a) =>
+				a.operation === 'web_search' &&
+				a.returned != null &&
+				(!a.position || a.position === 'WITHIN')
+		) ?? [];
 	return {
 		cited: web.filter((s) => markers.has(s.index)),
 		other: web.filter((s) => !markers.has(s.index)),
 		final,
-		found: new Set(proof?.web.map((s) => s.url)).size
+		returned: searches.length ? searches.reduce((sum, a) => sum + (a.returned ?? 0), 0) : undefined,
+		found: searches.length
+			? searches.reduce((sum, a) => sum + a.found, 0)
+			: new Set(proof?.web.map((s) => s.url)).size
 	};
 }
 const labels = new Map<string, [string, string]>([
@@ -104,6 +114,8 @@ const outcomes = new Map(
 		authorization: 'Authentication failed',
 		timeout: 'Timed out',
 		rate_limit: 'Rate limited',
+		source_limit: 'Source budget reached',
+		searxng_forbidden: 'Request refused',
 		invalid_response: 'Invalid response',
 		unavailable: 'Unavailable'
 	})

@@ -72,7 +72,7 @@ class TavilySearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test query", 5, "api-key-123", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         org.mockito.Mockito.verify(endpointValidator).validate("https://api.tavily.com");
         assertThat(results).hasSize(2);
@@ -122,7 +122,7 @@ class TavilySearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         assertThat(results).isEmpty();
     }
@@ -172,7 +172,7 @@ class TavilySearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 100);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         assertThat(results).hasSize(1);
         assertThat(results.getFirst().content()).hasSize(100);
@@ -189,11 +189,11 @@ class TavilySearchAdapterTest {
 
     @Test
     void truncateHandlesEdgeCases() {
-        assertThat(TavilySearchAdapter.truncate(null, 10)).isEmpty();
-        assertThat(TavilySearchAdapter.truncate("hello", 0)).isEmpty();
-        assertThat(TavilySearchAdapter.truncate("hello", 10))
+        assertThat(SearchResults.truncate(null, 10)).isEmpty();
+        assertThat(SearchResults.truncate("hello", 0)).isEmpty();
+        assertThat(SearchResults.truncate("hello", 10))
                 .isEqualTo("hello");
-        assertThat(TavilySearchAdapter.truncate("hello world", 5))
+        assertThat(SearchResults.truncate("hello world", 5))
                 .isEqualTo("hello");
     }
 }

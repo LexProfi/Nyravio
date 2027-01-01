@@ -60,7 +60,6 @@ class WebSearchConfigTest {
         assertThat(config.maxQueryLength()).isEqualTo(300);
         assertThat(config.maxContentLength()).isEqualTo(300);
         assertThat(config.toolModeEnabled()).isFalse();
-        assertThat(config.pipelineModeEnabled()).isFalse();
     }
 
     @Test
@@ -98,7 +97,6 @@ class WebSearchConfigTest {
         assertThat(config.maxQueryLength()).isEqualTo(500);
         assertThat(config.maxContentLength()).isEqualTo(1000);
         assertThat(config.toolModeEnabled()).isTrue();
-        assertThat(config.pipelineModeEnabled()).isTrue();
     }
 
     @Test

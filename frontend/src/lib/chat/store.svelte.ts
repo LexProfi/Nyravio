@@ -133,7 +133,6 @@ class Conversation {
 	streamingModelId: string | null = $state(null);
 	provenance = $state<import('./types.ts').ResponseProvenance>();
 	citations = $state<import('./types.ts').DocumentCitation[]>([]);
-	webRequested = $state(false);
 	memoryRecalledCount: number = $state(0);
 	abortController = $state.raw<AbortController | null>(null);
 	activeManagedRequestId: string | null = null;
@@ -727,8 +726,7 @@ function appendMessage(threadId: string, message: ChatMessage): void {
 async function startConversation(
 	content: string,
 	fileIds?: string[],
-	systemComponent?: string,
-	webSearchEnabled?: boolean
+	systemComponent?: string
 ): Promise<string | null> {
 	if (creatingConversation || active.busy) throw new Error('A conversation is already starting');
 	const revision = navigationRevision;
@@ -746,7 +744,7 @@ async function startConversation(
 		changeConversation(thread.id);
 		active.deferredThread = thread;
 		threads = [thread, ...threads.filter((t) => t.id !== thread.id)];
-		return sendMessage(content, thread.id, fileIds, systemComponent, webSearchEnabled);
+		return sendMessage(content, thread.id, fileIds, systemComponent);
 	} catch (error) {
 		if (!guard.isValid() || revision !== navigationRevision || ctx !== projectStore.activeContext)
 			return null;
@@ -765,7 +763,6 @@ async function sendMessage(
 	targetThreadId: string,
 	fileIds?: string[],
 	systemComponent?: string,
-	webSearchEnabled?: boolean,
 	branch?: { action: 'edit'; targetId: string; expectedHeadId: string | null }
 ): Promise<string> {
 	requireResolvedPartial();
@@ -842,9 +839,6 @@ async function sendMessage(
 		auxiliaryFields.prompt_system_component = systemComponent;
 	}
 	if (!branch) Object.assign(auxiliaryFields, selectedArtifact());
-	if (webSearchEnabled) {
-		auxiliaryFields.web_search_enabled = 'true';
-	}
 
 	const effectiveModel = modelStore.resolveEffectiveModelInfo();
 	const modelItem: CompletionRequest['model_item'] = effectiveModel?.providerConnectionId
@@ -1018,7 +1012,6 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 	run.streamingThinking = '';
 	run.streamingToolCalls = [];
 	run.streamingModelId = null;
-	run.webRequested = request.auxiliary_fields?.web_search_enabled === 'true';
 	run.memoryRecalledCount = 0;
 	run.provenance = undefined;
 	run.citations = [];
@@ -1769,7 +1762,7 @@ async function editAndResend(messageId: string, newContent: string): Promise<str
 	const truncated = messages.slice(0, targetIdx);
 	messagesCache.set(threadId, truncated);
 	try {
-		return await sendMessage(newContent, threadId, undefined, undefined, undefined, {
+		return await sendMessage(newContent, threadId, undefined, undefined, {
 			action: 'edit',
 			targetId: messageId,
 			expectedHeadId
@@ -2027,14 +2020,6 @@ export const chatStore = {
 	},
 	get citations() {
 		return active.citations;
-	},
-	get webRequested() {
-		return (
-			active.webRequested &&
-			!active.provenance &&
-			active.streamingToolCalls.length === 0 &&
-			!active.streamingContent
-		);
 	},
 	get memoryRecalledCount(): number {
 		return active.memoryRecalledCount;

@@ -293,6 +293,10 @@ public class ToolLoopOrchestrator {
                 iterationContext.correlationId());
 
         int concurrency = dispatchConcurrency(calls, accumulator.validatedRequest());
+        var search = iterationContext.dispatchedFacts() == null ? null
+                : iterationContext.dispatchedFacts().provenance().searchTurn();
+        if (search != null) search.order(calls.stream().filter(c -> "web_search".equals(c.name()))
+                .map(AccumulatedToolCall::toolCallId).toList());
         ToolCallResult[] ordered = new ToolCallResult[calls.size()];
         AtomicBoolean failed = new AtomicBoolean();
         AtomicBoolean cancelled = new AtomicBoolean();
@@ -340,7 +344,11 @@ public class ToolLoopOrchestrator {
                                         }
                                         return toolResult(terminal);
                                     })));
-                }, concurrency, 1);
+                }, concurrency, 1).doOnNext(event -> {
+                    // Denial or failure before reaching the handler also releases the next search.
+                    if (search != null && event instanceof StreamEvent.ToolResultEvent result)
+                        search.complete(result.toolCallId());
+                });
         Flux<StreamEvent> dispatchAndRecurse = operations.concatWith(Flux.defer(() -> {
             if (cancelled.get()) {
                 return Flux.just(new StreamEvent.StatusEvent(null, "tool_execution",

@@ -30,7 +30,7 @@
 	const SUGGESTED_PROMPTS = [
 		'Summarize a document',
 		'Write and run code',
-		'Research a topic with web search',
+		'Compare recent findings on ocean temperatures',
 		'Explain a concept in depth',
 		'Brainstorm ideas'
 	];
@@ -91,24 +91,14 @@
 		});
 	}
 
-	async function handleSend(
-		content: string,
-		fileIds?: string[],
-		systemComponent?: string,
-		webSearchEnabled?: boolean
-	) {
+	async function handleSend(content: string, fileIds?: string[], systemComponent?: string) {
 		if (chatStore.isCreatingConversation) return false;
 		if (!modelStore.canGenerate) {
 			toast.error(modelStore.guidance.message);
 			return false;
 		}
 		try {
-			const threadId = await chatStore.startConversation(
-				content,
-				fileIds,
-				systemComponent,
-				webSearchEnabled
-			);
+			const threadId = await chatStore.startConversation(content, fileIds, systemComponent);
 			if (!threadId) return false;
 			goto(`/chat/${threadId}`, { replaceState: true });
 			return true;

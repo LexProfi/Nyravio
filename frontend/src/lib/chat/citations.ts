@@ -109,6 +109,8 @@ export function searchNotice(proof?: import('./types.ts').ResponseProvenance) {
 		rate_limit: 'Web search reached its rate limit.',
 		policy: 'Web search is blocked by policy.',
 		denied: 'Web search was denied.',
+		source_limit: 'Web search reached the source budget.',
+		searxng_forbidden: 'The search service refused the request.',
 		invalid_response: 'Web search returned an invalid response.',
 		unavailable: 'Web search is unavailable.',
 		failed: 'Web search failed.'

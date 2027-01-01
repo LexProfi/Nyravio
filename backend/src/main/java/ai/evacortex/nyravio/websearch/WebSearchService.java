@@ -22,16 +22,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class WebSearchService {
 
-    private static final Logger log =
-            LoggerFactory.getLogger(WebSearchService.class);
+    private final java.util.concurrent.ScheduledExecutorService scheduler;
 
     private final Map<String, WebSearchProviderAdapter> adapters;
     private final AdminConfigService adminConfigService;
@@ -44,7 +41,8 @@ public class WebSearchService {
             AdminConfigService adminConfigService,
             SecretResolutionService secretResolutionService,
             ObjectMapper objectMapper,
-            AdminConfigEncryption encryption) {
+            AdminConfigEncryption encryption, java.util.concurrent.ScheduledExecutorService scheduler) {
+        this.scheduler = scheduler;
         this.adapters = adapterList.stream()
                 .collect(Collectors.toMap(
                         WebSearchProviderAdapter::providerName,
@@ -55,8 +53,16 @@ public class WebSearchService {
         this.encryption = encryption;
     }
 
-    public boolean isEnabled() {
-        return resolveConfig().enabled();
+    public boolean available(WebSearchConfig config) {
+        if (!config.usable()) return false;
+        if ("searxng".equalsIgnoreCase(config.provider())) return true;
+        try {
+            String value = resolveCredential(config.credential());
+            return !"google_cse".equalsIgnoreCase(config.provider())
+                    || GoogleCseSearchAdapter.parseCredential(value) != null;
+        } catch (SearchFailure unresolved) {
+            return false;
+        }
     }
 
     public WebSearchConfig resolveConfig() {
@@ -64,23 +70,29 @@ public class WebSearchService {
                 adminConfigService, objectMapper, encryption);
     }
 
-    public List<WebSearchResult> search(String query, Integer maxResults) {
+    static String query(WebSearchConfig config, String input) {
+        String text = SearchResults.truncate(input.strip().replaceAll("(?U)\\s+", " "), config.maxQueryLength());
+        return "brave".equalsIgnoreCase(config.provider()) ? BraveSearchAdapter.limitQuery(text) : text;
+    }
+
+    SearchResults search(WebSearchConfig config, String query, Integer maxResults,
+                                 ai.evacortex.nyravio.llm.ExecutionControl control) {
+        if (!config.usable()) throw new SearchFailure(SearchFailure.Kind.POLICY);
+        return execute(config, query, maxResults, control);
+    }
+
+    SearchResults check(WebSearchConfig config) {
+        return execute(config, "weather", 1, null);
+    }
+
+    private SearchResults execute(WebSearchConfig config, String query, Integer maxResults,
+                                  ai.evacortex.nyravio.llm.ExecutionControl control) {
         try {
-            WebSearchConfig config = resolveConfig();
-            if (!config.enabled()) {
-                throw new SearchFailure(SearchFailure.Kind.POLICY);
-            }
-
-            if (query == null || query.isBlank()) {
-                return List.of();
-            }
-
-            String truncatedQuery = query.length() > config.maxQueryLength()
-                    ? query.substring(0, config.maxQueryLength())
-                    : query;
-
+            if (!config.configured()) throw new SearchFailure(SearchFailure.Kind.POLICY);
+            if (query == null || query.isBlank()) return SearchResults.empty();
+            String truncatedQuery = query(config, query);
             int effectiveMaxResults = maxResults != null && maxResults > 0
-                    ? maxResults : config.resultCount();
+                    ? Math.min(maxResults, config.resultCount()) : config.resultCount();
 
             String providerName = config.provider()
                     .toLowerCase(Locale.ROOT);
@@ -89,8 +101,8 @@ public class WebSearchService {
                 throw new SearchFailure(SearchFailure.Kind.UNAVAILABLE);
             }
 
-            String resolvedCredential = resolveCredential(
-                    config.credential());
+            String resolvedCredential = "searxng".equals(providerName) ? "" : resolveCredential(config.credential());
+            if (!config.equals(resolveConfig())) throw new SearchFailure(SearchFailure.Kind.POLICY);
 
             String baseUrl = resolveBaseUrl(config, providerName);
 
@@ -100,7 +112,7 @@ public class WebSearchService {
                     resolvedCredential,
                     baseUrl,
                     config.timeoutSeconds(),
-                    config.maxContentLength());
+                    config.maxContentLength(), scheduler, control);
 
             return adapter.search(request);
         } catch (Exception e) {

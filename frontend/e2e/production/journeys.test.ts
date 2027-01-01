@@ -51,6 +51,7 @@ async function login(page: Page, email: string, first = true) {
 		await page.keyboard.press('Escape');
 	}
 	await expect(input(page)).toBeEditable();
+	await expect(page.getByRole('button', { name: /web search|search the web/i })).toHaveCount(0);
 }
 
 async function send(page: Page, prompt: string) {

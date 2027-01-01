@@ -78,7 +78,7 @@ class SearxngSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test query", 5, "", "http://searxng.local", 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         assertThat(results).hasSize(2);
         assertThat(results.get(0).title()).isEqualTo("First");
@@ -149,9 +149,9 @@ class SearxngSearchAdapterTest {
     @SuppressWarnings("unchecked")
     void resultsLimitedToMaxResults() throws Exception {
         String responseBody = """
-                {"results":[{"title":"A","url":"a","content":"a"},\
-                {"title":"B","url":"b","content":"b"},\
-                {"title":"C","url":"c","content":"c"}]}""";
+                {"results":[{"title":"A","url":"https://a.test","content":"a"},\
+                {"title":"B","url":"https://b.test","content":"b"},\
+                {"title":"C","url":"https://c.test","content":"c"}]}""";
 
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
@@ -161,9 +161,29 @@ class SearxngSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 2, "", "http://searxng.local", 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         assertThat(results).hasSize(2);
     }
 
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void forbiddenDoesNotAssumeAuthenticationFailureAndEngineFailuresStayDistinct() throws Exception {
+        HttpResponse<String> response = mock(HttpResponse.class);
+        doReturn(response).when(transport).sendBounded(any(), any(), anyInt());
+        var request = new WebSearchRequest("test", 5, "", "https://example.org", 10, 300);
+        when(response.statusCode()).thenReturn(403, 200);
+        when(response.body()).thenReturn("<html>login</html>", "{\"results\":[]}",
+                "{\"results\":[],\"unresponsive_engines\":[[\"engine\",\"timeout\"]]}");
+        expectFailure(request, SearchFailure.Kind.SEARXNG_FORBIDDEN);
+        expectFailure(request, SearchFailure.Kind.INVALID_RESPONSE);
+        assertThat(adapter.search(request).hits()).isEmpty();
+        expectFailure(request, SearchFailure.Kind.UNAVAILABLE);
+    }
+
+    private void expectFailure(WebSearchRequest request, SearchFailure.Kind kind) {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOfSatisfying(SearchFailure.class, failure -> assertThat(failure.kind()).isEqualTo(kind));
+    }
 }

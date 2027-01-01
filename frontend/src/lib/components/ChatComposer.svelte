@@ -51,8 +51,7 @@
 		onsend: (
 			content: string,
 			fileIds?: string[],
-			systemComponent?: string,
-			webSearchEnabled?: boolean
+			systemComponent?: string
 		) => boolean | void | Promise<boolean | void>;
 		onstop?: () => void;
 		draftContext?: string;
@@ -103,7 +102,6 @@
 		autocompleteStore.clear();
 		promptLibraryStore.clearPendingSystemComponent();
 	});
-	let webSearchEnabled = $state(false);
 	let textarea: HTMLTextAreaElement | undefined = $state(undefined);
 	let fileInput: HTMLInputElement | undefined = $state(undefined);
 	let composing = $state(false);
@@ -404,8 +402,7 @@
 			const accepted = await onsend(
 				trimmed,
 				fileIds.length > 0 ? fileIds : undefined,
-				systemComponent,
-				webSearchEnabled ? true : undefined
+				systemComponent
 			);
 			if (disposed || accepted === false) return; // keep draft and uploads for retry
 			if (trimmed && inputHistory[inputHistory.length - 1] !== trimmed) {
@@ -608,34 +605,6 @@
 				aria-label="Message input"></textarea>
 		</div>
 		<div class="composer-actions">
-			<button
-				type="button"
-				class="web-search-btn"
-				class:active={webSearchEnabled}
-				onclick={() => {
-					webSearchEnabled = !webSearchEnabled;
-				}}
-				disabled={isStreaming || disabled || sendPending}
-				aria-label={webSearchEnabled ? 'Disable web search' : 'Enable web search'}
-				aria-pressed={webSearchEnabled}
-				title={webSearchEnabled ? 'Web search enabled' : 'Enable web search'}
-			>
-				<svg
-					width="18"
-					height="18"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					aria-hidden="true"
-				>
-					<circle cx="12" cy="12" r="10" />
-					<line x1="2" y1="12" x2="22" y2="12" />
-					<path
-						d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
-					/>
-				</svg>
-			</button>
 			<button
 				type="button"
 				class="attach-btn"
@@ -893,46 +862,6 @@
 	}
 
 	.attach-btn:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
-	}
-
-	.web-search-btn {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: var(--space-10);
-		height: var(--space-10);
-		border: none;
-		border-radius: var(--radius-full);
-		background: transparent;
-		color: var(--color-text-secondary);
-		cursor: pointer;
-		transition:
-			color var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
-	}
-
-	.web-search-btn:hover:not(:disabled) {
-		color: var(--color-text-primary);
-		background: var(--color-surface-sunken);
-	}
-
-	.web-search-btn.active {
-		color: var(--color-accent-base);
-	}
-
-	.web-search-btn.active:hover:not(:disabled) {
-		color: var(--color-accent-hover);
-		background: var(--color-surface-sunken);
-	}
-
-	.web-search-btn:disabled {
-		opacity: var(--opacity-disabled);
-		cursor: not-allowed;
-	}
-
-	.web-search-btn:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 2px;
 	}
@@ -1327,7 +1256,6 @@
 			margin-inline-start: auto;
 		}
 		.attach-btn,
-		.web-search-btn,
 		.send-btn,
 		.stop-btn {
 			width: var(--space-10);
