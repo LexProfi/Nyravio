@@ -570,13 +570,8 @@
 		pointer-events: none;
 		transition: opacity var(--duration-fast) var(--ease-out);
 	}
-	@media (hover: hover) {
-		.tile:hover .actions {
-			opacity: 1;
-			pointer-events: auto;
-		}
-	}
-
+	/* A remote display can report hover: none while still delivering mouse hover. */
+	.tile:hover .actions,
 	.tile:focus-within .actions,
 	.tile .actions.expanded {
 		opacity: 1;

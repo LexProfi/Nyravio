@@ -1085,6 +1085,21 @@ test('image gallery keeps decoded siblings visible and edits the selected genera
 	release();
 	await expect(gallery.locator('img')).toHaveCount(3);
 	const second = gallery.locator('.tile').nth(1);
+	const actions = second.locator('.actions');
+	const session = await page.context().newCDPSession(page);
+	await session.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+	try {
+		expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
+		await second.hover();
+		await expect(actions).toHaveCSS('opacity', '1');
+		await expect(actions).toHaveCSS('pointer-events', 'auto');
+		await gallery.locator('.tile').first().hover();
+		await expect(actions).toHaveCSS('opacity', '0');
+		await expect(actions).toHaveCSS('pointer-events', 'none');
+	} finally {
+		await session.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+		await session.detach();
+	}
 	await second.hover();
 	await second.getByLabel('More actions').click();
 	await second.getByText('Edit prompt').click();
