@@ -43,7 +43,7 @@ class WebSearchToolHandlerTest {
 
     @BeforeEach
     void setUp() {
-        handler = new WebSearchToolHandler(webSearchService, objectMapper);
+        handler = new WebSearchToolHandler(webSearchService, objectMapper, Runnable::run);
     }
 
     @Test
@@ -65,7 +65,9 @@ class WebSearchToolHandlerTest {
     }
 
     @Test
-    void successReturnsFormattedResults() throws Exception {
+    void successReturnsFormattedResultsOutsideDispatchGuard() throws Exception {
+        var queued = new java.util.ArrayDeque<Runnable>();
+        handler = new WebSearchToolHandler(webSearchService, objectMapper, queued::add);
         WebSearchConfig config = new WebSearchConfig(
                 true, "tavily", 5, "env:SEARCH", null,
                 10, 300, 300, true);
@@ -86,6 +88,9 @@ class WebSearchToolHandlerTest {
 
         CompletableFuture<ToolCallResult> future =
                 handler.execute(call, ctx);
+        assertThat(future).isNotDone();
+        org.mockito.Mockito.verifyNoInteractions(webSearchService);
+        queued.remove().run();
         ToolCallResult result = future.get();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);

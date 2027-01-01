@@ -51,9 +51,13 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
 
     private final WebSearchService webSearchService;
     private final ObjectMapper objectMapper;
+    private final java.util.concurrent.Executor executor;
 
     public WebSearchToolHandler(WebSearchService webSearchService,
-                                ObjectMapper objectMapper) {
+                                ObjectMapper objectMapper,
+                                @org.springframework.beans.factory.annotation.Qualifier("tenantTaskExecutor")
+                                java.util.concurrent.Executor executor) {
+        this.executor = executor;
         this.webSearchService = webSearchService;
         this.objectMapper = objectMapper;
     }
@@ -79,6 +83,17 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
     public CompletableFuture<ToolCallResult> execute(
             AccumulatedToolCall call,
             ToolDispatchContext context) {
+        // Release the dispatch start guard before resolving credentials or waiting on HTTP.
+        try {
+            return CompletableFuture.supplyAsync(() -> executeSearch(call, context), executor)
+                    .thenCompose(result -> result);
+        } catch (java.util.concurrent.RejectedExecutionException busy) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Web search capacity exhausted"));
+        }
+    }
+
+    private CompletableFuture<ToolCallResult> executeSearch(AccumulatedToolCall call, ToolDispatchContext context) {
         if (context.dispatchedFacts() == null) {
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                     call.toolCallId(), call.name(), "Web search requires an authorized turn"));
