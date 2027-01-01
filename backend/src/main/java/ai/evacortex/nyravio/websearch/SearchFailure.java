@@ -14,7 +14,7 @@
  */
 package ai.evacortex.nyravio.websearch;
 
-/** Safe, finite outcomes shared by the search pipeline and the tool. */
+/** Safe, finite outcomes for search checks and model calls. */
 public final class SearchFailure extends RuntimeException {
     public enum Kind { UNAVAILABLE, AUTHORIZATION, TIMEOUT, RATE_LIMIT, POLICY, INVALID_RESPONSE }
 
@@ -39,7 +39,7 @@ public final class SearchFailure extends RuntimeException {
         throw new SearchFailure(switch (status) {
             case 401, 403 -> Kind.AUTHORIZATION;
             case 408, 504 -> Kind.TIMEOUT;
-            case 429 -> Kind.RATE_LIMIT;
+            case 429, 432, 433 -> Kind.RATE_LIMIT;
             default -> Kind.UNAVAILABLE;
         });
     }

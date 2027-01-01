@@ -31,8 +31,7 @@ public record WebSearchConfig(
         int timeoutSeconds,
         int maxQueryLength,
         int maxContentLength,
-        boolean toolModeEnabled,
-        boolean pipelineModeEnabled
+        boolean toolModeEnabled
 ) {
 
     private static final Logger log =
@@ -47,7 +46,6 @@ public record WebSearchConfig(
     static final int DEFAULT_MAX_QUERY_LENGTH = 300;
     static final int DEFAULT_MAX_CONTENT_LENGTH = 300;
     static final boolean DEFAULT_TOOL_MODE_ENABLED = false;
-    static final boolean DEFAULT_PIPELINE_MODE_ENABLED = false;
 
     static final String FIELD_ENABLED = "enabled";
     static final String FIELD_PROVIDER = "provider";
@@ -58,7 +56,17 @@ public record WebSearchConfig(
     static final String FIELD_MAX_QUERY_LENGTH = "maxQueryLength";
     static final String FIELD_MAX_CONTENT_LENGTH = "maxContentLength";
     static final String FIELD_TOOL_MODE_ENABLED = "toolModeEnabled";
-    static final String FIELD_PIPELINE_MODE_ENABLED = "pipelineModeEnabled";
+
+    public boolean usable() {
+        if (!enabled || !toolModeEnabled) return false;
+        return switch (provider.toLowerCase(java.util.Locale.ROOT)) {
+            case "searxng" -> selfHostedUrl != null && !selfHostedUrl.isBlank();
+            case "brave", "google_cse", "tavily" -> credential != null && !credential.isBlank();
+            default -> false;
+        };
+    }
+
+    @Override public String toString() { return "WebSearchConfig[enabled=" + enabled + "]"; }
 
     static WebSearchConfig resolve(AdminConfigService adminConfigService,
                                    ObjectMapper objectMapper,
@@ -85,12 +93,10 @@ public record WebSearchConfig(
                     intOr(config, FIELD_MAX_CONTENT_LENGTH,
                             DEFAULT_MAX_CONTENT_LENGTH),
                     booleanOr(config, FIELD_TOOL_MODE_ENABLED,
-                            DEFAULT_TOOL_MODE_ENABLED),
-                    booleanOr(config, FIELD_PIPELINE_MODE_ENABLED,
-                            DEFAULT_PIPELINE_MODE_ENABLED));
+                            DEFAULT_TOOL_MODE_ENABLED));
         } catch (Exception e) {
             log.warn("Failed to resolve web search config, "
-                    + "using defaults: {}", e.getMessage());
+                    + "using defaults: {}", e.getClass().getSimpleName());
             return defaults();
         }
     }
@@ -105,8 +111,7 @@ public record WebSearchConfig(
                 DEFAULT_TIMEOUT_SECONDS,
                 DEFAULT_MAX_QUERY_LENGTH,
                 DEFAULT_MAX_CONTENT_LENGTH,
-                DEFAULT_TOOL_MODE_ENABLED,
-                DEFAULT_PIPELINE_MODE_ENABLED);
+                DEFAULT_TOOL_MODE_ENABLED);
     }
 
     private static boolean booleanOr(JsonNode node, String field,

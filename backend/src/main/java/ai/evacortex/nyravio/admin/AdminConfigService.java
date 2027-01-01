@@ -291,6 +291,26 @@ public class AdminConfigService {
         JsonNode sanitizedIncoming = resolveSecretSentinels(configKey, incomingValue, existingValue);
         JsonNode merged = deepMerge(existingValue, sanitizedIncoming);
 
+        if ("web_search".equals(configKey) && merged instanceof ObjectNode search) {
+            String previous = existingValue == null ? "tavily" : existingValue.path("provider").asString("tavily");
+            String provider = search.path("provider").asString("tavily");
+            boolean changed = !previous.equalsIgnoreCase(provider);
+            var supplied = incomingValue.get("credential");
+            // Never interpret omission or a keep/redacted sentinel as cross-provider consent.
+            if ("searxng".equalsIgnoreCase(provider) || changed && (supplied == null || !supplied.isString()
+                    || encryption.isEncrypted(supplied.asString()))) {
+                search.remove("credential");
+            }
+            search.remove("pipelineModeEnabled");
+            if (search.path("enabled").asBoolean(false) && search.path("toolModeEnabled").asBoolean(false)) {
+                if ("searxng".equalsIgnoreCase(provider)) {
+                    if (search.path("selfHostedUrl").asString("").isBlank())
+                        throw new ConfigValidationException("Enter a SearXNG base URL");
+                } else if (search.path("credential").asString("").isBlank()) {
+                    throw new ConfigValidationException("A new credential reference is required for this search provider");
+                }
+            }
+        }
         JsonNode encrypted = encryptSecretFields(configKey, merged);
         entry.setConfigValue(objectMapper.writeValueAsString(encrypted));
         if (description != null) {

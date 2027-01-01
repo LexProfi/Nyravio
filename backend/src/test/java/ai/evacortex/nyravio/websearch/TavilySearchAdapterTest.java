@@ -189,11 +189,11 @@ class TavilySearchAdapterTest {
 
     @Test
     void truncateHandlesEdgeCases() {
-        assertThat(TavilySearchAdapter.truncate(null, 10)).isEmpty();
-        assertThat(TavilySearchAdapter.truncate("hello", 0)).isEmpty();
-        assertThat(TavilySearchAdapter.truncate("hello", 10))
+        assertThat(SearchResults.truncate(null, 10)).isEmpty();
+        assertThat(SearchResults.truncate("hello", 0)).isEmpty();
+        assertThat(SearchResults.truncate("hello", 10))
                 .isEqualTo("hello");
-        assertThat(TavilySearchAdapter.truncate("hello world", 5))
+        assertThat(SearchResults.truncate("hello world", 5))
                 .isEqualTo("hello");
     }
 }

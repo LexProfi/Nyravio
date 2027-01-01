@@ -20,8 +20,6 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,8 +37,6 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
 
     private static final String PROVIDER_NAME = "tavily";
     private static final String DEFAULT_BASE_URL = "https://api.tavily.com";
-    private static final Duration DEFAULT_CONNECT_TIMEOUT =
-            Duration.ofSeconds(5);
 
     private final ObjectMapper objectMapper;
     private final SsrfSafeTransport transport;
@@ -93,23 +89,20 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .build();
 
-            HttpResponse<String> response = transport.sendBounded(
-                    httpRequest,
-                    Duration.ofSeconds(request.timeoutSeconds()),
-                    2_097_152);
+            HttpResponse<String> response = request.send(transport, httpRequest, 2_097_152, false);
 
             SearchFailure.checkStatus(response.statusCode());
 
-            return parseResponse(response.body(), request.maxContentLength());
+            return parseResponse(response.body(), request.maxResults(), request.maxContentLength());
         } catch (Exception e) {
             throw SearchFailure.classify(e);
         }
     }
 
-    private List<WebSearchResult> parseResponse(String responseBody,
+    private List<WebSearchResult> parseResponse(String responseBody, int maxResults,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
-        if (root == null || !root.isObject() || root.has("error")) {
+        if (root == null || !root.isObject() || root.has("error") || root.has("detail")) {
             throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
         JsonNode results = root.get("results");
@@ -117,35 +110,9 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
             throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
 
-        List<WebSearchResult> output = new ArrayList<>();
-        for (JsonNode item : results) {
-            String title = textOrEmpty(item, "title");
-            String url = textOrEmpty(item, "url");
-            String content = truncate(
-                    textOrEmpty(item, "content"), maxContentLength);
-            output.add(new WebSearchResult(title, url, content));
-        }
-        return Collections.unmodifiableList(output);
+        return SearchResults.read(results, maxResults, maxContentLength, "url", "content");
     }
-
-    private static String textOrEmpty(JsonNode node, String field) {
-        JsonNode child = node.get(field);
-        if (child != null && child.isString()) {
-            return child.asString();
-        }
-        return "";
-    }
-
-    static String truncate(String text, int maxLength) {
-        if (text == null || maxLength <= 0) {
-            return "";
-        }
-        return text.length() <= maxLength
-                ? text : text.substring(0, maxLength);
-    }
-
     private static String stripTrailingSlash(String url) {
-        return url.endsWith("/")
-                ? url.substring(0, url.length() - 1) : url;
+        return url.strip().replaceFirst("/+$", "");
     }
 }

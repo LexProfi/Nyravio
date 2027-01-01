@@ -21,8 +21,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,7 +61,7 @@ public class BraveSearchAdapter implements WebSearchProviderAdapter {
         }
         try {
             String encoded = URLEncoder.encode(
-                    request.query(), StandardCharsets.UTF_8);
+                    limitQuery(request.query()), StandardCharsets.UTF_8);
             String url = BASE_URL
                     + "?q=" + encoded
                     + "&count=" + request.maxResults();
@@ -76,25 +74,25 @@ public class BraveSearchAdapter implements WebSearchProviderAdapter {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = transport.sendBounded(
-                    httpRequest, Duration.ofSeconds(request.timeoutSeconds()),
-                    MAX_RESPONSE_BYTES);
+            HttpResponse<String> response = request.send(transport, httpRequest, MAX_RESPONSE_BYTES, false);
 
             SearchFailure.checkStatus(response.statusCode());
 
-            return parseResponse(response.body(), request.maxContentLength());
+            return parseResponse(response.body(), request.maxResults(), request.maxContentLength());
         } catch (Exception e) {
             throw SearchFailure.classify(e);
         }
     }
 
-    private List<WebSearchResult> parseResponse(String responseBody,
+    private List<WebSearchResult> parseResponse(String responseBody, int maxResults,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
         if (root == null || !root.isObject() || root.has("error")) {
             throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
         JsonNode web = root.get("web");
+        if ((web == null || web.isNull()) && "search".equals(root.path("type").asString(""))
+                && root.path("query").isObject()) return List.of();
         if (web == null || !web.isObject()) {
             throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
@@ -103,22 +101,12 @@ public class BraveSearchAdapter implements WebSearchProviderAdapter {
             throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
 
-        List<WebSearchResult> output = new ArrayList<>();
-        for (JsonNode item : results) {
-            String title = textOrEmpty(item, "title");
-            String url = textOrEmpty(item, "url");
-            String content = TavilySearchAdapter.truncate(
-                    textOrEmpty(item, "description"), maxContentLength);
-            output.add(new WebSearchResult(title, url, content));
-        }
-        return Collections.unmodifiableList(output);
+        return SearchResults.read(results, maxResults, maxContentLength, "url", "description");
     }
-
-    private static String textOrEmpty(JsonNode node, String field) {
-        JsonNode child = node.get(field);
-        if (child != null && child.isString()) {
-            return child.asString();
-        }
-        return "";
+    static String limitQuery(String query) {
+        var words = java.util.regex.Pattern.compile("(?U)\\S+").matcher(SearchResults.truncate(query, 600));
+        int end = 0;
+        for (int i = 0; i < 75 && words.find(); i++) end = words.end();
+        return query.substring(0, end).strip();
     }
 }

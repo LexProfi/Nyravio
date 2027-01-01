@@ -70,7 +70,7 @@ class WebSearchServiceTest {
                 adminConfigService,
                 secretResolutionService,
                 objectMapper,
-                encryption);
+                encryption, null);
     }
 
     @Test
@@ -78,7 +78,7 @@ class WebSearchServiceTest {
         when(adminConfigService.read("web_search"))
                 .thenReturn(Optional.empty());
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search("test", null))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search(service.resolveConfig(), "test", null, null))
                 .isInstanceOf(SearchFailure.class);
         verify(tavilyAdapter, never()).search(any());
     }
@@ -94,7 +94,7 @@ class WebSearchServiceTest {
                 .thenReturn(List.of(new WebSearchResult(
                         "Title", "https://url.com", "Content")));
 
-        List<WebSearchResult> results = service.search("test query", null);
+        List<WebSearchResult> results = service.search(service.resolveConfig(), "test query", null, null);
 
         assertThat(results).hasSize(1);
         assertThat(results.getFirst().title()).isEqualTo("Title");
@@ -115,7 +115,7 @@ class WebSearchServiceTest {
                 .thenReturn("brave-key");
         when(braveAdapter.search(any())).thenReturn(List.of());
 
-        service.search("test", null);
+        service.search(service.resolveConfig(), "test", null, null);
 
         verify(braveAdapter).search(any());
         verify(tavilyAdapter, never()).search(any());
@@ -128,7 +128,7 @@ class WebSearchServiceTest {
                 "credential":"env:MISSING"}""");
         when(secretResolutionService.resolve("env:MISSING"))
                 .thenThrow(new SecretResolutionException("not found"));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search("test", null))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search(service.resolveConfig(), "test", null, null))
                 .isInstanceOf(SearchFailure.class);
         verify(tavilyAdapter, never()).search(any());
     }
@@ -140,7 +140,7 @@ class WebSearchServiceTest {
         when(tavilyAdapter.search(any()))
                 .thenThrow(new RuntimeException("boom"));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search("test", null))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search(service.resolveConfig(), "test", null, null))
                 .isInstanceOf(SearchFailure.class);
     }
 
@@ -152,7 +152,7 @@ class WebSearchServiceTest {
         when(tavilyAdapter.search(any())).thenReturn(List.of());
 
         String longQuery = "A".repeat(50);
-        service.search(longQuery, null);
+        service.search(service.resolveConfig(), longQuery, null, null);
 
         ArgumentCaptor<WebSearchRequest> captor =
                 ArgumentCaptor.forClass(WebSearchRequest.class);
@@ -165,7 +165,7 @@ class WebSearchServiceTest {
         setupConfig("""
                 {"enabled":true,"provider":"tavily"}""");
 
-        List<WebSearchResult> results = service.search("   ", null);
+        List<WebSearchResult> results = service.search(service.resolveConfig(), "   ", null, null);
 
         assertThat(results).isEmpty();
         verify(tavilyAdapter, never()).search(any());
@@ -176,7 +176,7 @@ class WebSearchServiceTest {
         setupConfig("""
                 {"enabled":true,"provider":"tavily"}""");
 
-        List<WebSearchResult> results = service.search(null, null);
+        List<WebSearchResult> results = service.search(service.resolveConfig(), null, null, null);
 
         assertThat(results).isEmpty();
     }
@@ -186,7 +186,7 @@ class WebSearchServiceTest {
         setupConfig("""
                 {"enabled":true,"provider":"bing"}""");
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search("test", null))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search(service.resolveConfig(), "test", null, null))
                 .isInstanceOf(SearchFailure.class);
     }
 
@@ -197,7 +197,7 @@ class WebSearchServiceTest {
                 "resultCount":5}""");
         when(tavilyAdapter.search(any())).thenReturn(List.of());
 
-        service.search("test", 3);
+        service.search(service.resolveConfig(), "test", 3, null);
 
         ArgumentCaptor<WebSearchRequest> captor =
                 ArgumentCaptor.forClass(WebSearchRequest.class);
@@ -212,7 +212,7 @@ class WebSearchServiceTest {
                 "resultCount":7}""");
         when(tavilyAdapter.search(any())).thenReturn(List.of());
 
-        service.search("test", null);
+        service.search(service.resolveConfig(), "test", null, null);
 
         ArgumentCaptor<WebSearchRequest> captor =
                 ArgumentCaptor.forClass(WebSearchRequest.class);
@@ -225,11 +225,13 @@ class WebSearchServiceTest {
         when(adminConfigService.read("web_search"))
                 .thenReturn(Optional.empty());
 
-        assertThat(service.isEnabled()).isFalse();
+        assertThat(service.available(service.resolveConfig())).isFalse();
     }
 
     private void setupConfig(String json) {
-        JsonNode node = objectMapper.readTree(json);
+        var node = (tools.jackson.databind.node.ObjectNode) objectMapper.readTree(json);
+        node.put("toolModeEnabled", true);
+        if (!node.has("credential")) node.put("credential", "env:SYNTHETIC");
         when(adminConfigService.read("web_search"))
                 .thenReturn(Optional.of(node));
     }

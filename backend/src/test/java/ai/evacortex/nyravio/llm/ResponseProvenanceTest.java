@@ -208,4 +208,17 @@ class ResponseProvenanceTest {
         assertThat(ResponseProvenance.references(saved).inherited()).singleElement()
                 .extracting(ResponseProvenance.Document::chunk).isEqualTo("source-32");
     }
+
+    @Test
+    void contextBudgetDoesNotImplyLostHistoryOrSupplyExcludedHits() {
+        var hits = java.util.stream.IntStream.range(0, 8).mapToObj(i ->
+                new WebSearchResult("Ice", "https://station.example/" + i, "x".repeat(1500))).toList();
+        var text = trace.format("call", hits);
+        assertThat(text).hasSizeLessThanOrEqualTo(8192);
+        trace.accepted(request(new MessageEntry(LlmRole.TOOL, text, "call", null)), 0);
+        var summary = trace.snapshot().summary();
+        assertThat(summary.web()).hasSize(8);
+        assertThat(summary.rounds().getFirst().web()).containsExactly(1, 2, 3, 4, 5);
+        assertThat(summary.limited()).isFalse();
+    }
 }

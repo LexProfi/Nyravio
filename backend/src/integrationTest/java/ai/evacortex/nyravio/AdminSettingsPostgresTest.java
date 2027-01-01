@@ -163,4 +163,20 @@ class AdminSettingsPostgresTest extends PostgresIntegrationTestBase {
         }
         assertThat(audit.recentHistory(tenant, AuditResourceType.SETTING, "web_search")).hasSize(1);
     }
+
+    @Test
+    void providerChangeCannotReuseEncryptedSearchCredentials() {
+        tenant();
+        String key = "web_search";
+        var initial = mapper.createObjectNode().put("provider", "tavily").put("credential", "env:SYNTHETIC")
+                .put("enabled", true).put("toolModeEnabled", true);
+        var saved = service.update(key, new AdminConfigRequest(initial, null, "absent"), "owner");
+        var change = mapper.createObjectNode().put("provider", "brave");
+        assertThatThrownBy(() -> service.update(key, new AdminConfigRequest(change, null, saved.version()), "owner"))
+                .isInstanceOf(ConfigValidationException.class);
+        assertThat(config.read(key).orElseThrow().path("provider").asString()).isEqualTo("tavily");
+        change.put("enabled", false);
+        service.update(key, new AdminConfigRequest(change, null, saved.version()), "owner");
+        assertThat(config.read(key).orElseThrow().has("credential")).isFalse();
+    }
 }

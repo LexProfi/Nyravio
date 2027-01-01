@@ -149,9 +149,9 @@ class SearxngSearchAdapterTest {
     @SuppressWarnings("unchecked")
     void resultsLimitedToMaxResults() throws Exception {
         String responseBody = """
-                {"results":[{"title":"A","url":"a","content":"a"},\
-                {"title":"B","url":"b","content":"b"},\
-                {"title":"C","url":"c","content":"c"}]}""";
+                {"results":[{"title":"A","url":"https://a.test","content":"a"},\
+                {"title":"B","url":"https://b.test","content":"b"},\
+                {"title":"C","url":"https://c.test","content":"c"}]}""";
 
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);

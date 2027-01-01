@@ -67,10 +67,10 @@ class WebSearchToolHandlerTest {
     @Test
     void successReturnsFormattedResults() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null,
-                10, 300, 300, true, false);
+                true, "tavily", 5, "env:SEARCH", null,
+                10, 300, 300, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
-        when(webSearchService.search("test query", null))
+        when(webSearchService.search(config, "test query", null, null))
                 .thenReturn(List.of(
                         new WebSearchResult("Result A",
                                 "https://a.com", "Content A"),
@@ -80,7 +80,9 @@ class WebSearchToolHandlerTest {
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "tc-1", "web_search", "{\"query\":\"test query\"}");
         ToolDispatchContext ctx = new ToolDispatchContext(
-                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1");
+                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1",
+                null, null, null, null, null, null, null, new ToolDispatchContext.DispatchedFacts());
+        ctx.dispatchedFacts().provenance().searchTurn().bind(config);
 
         CompletableFuture<ToolCallResult> future =
                 handler.execute(call, ctx);
@@ -96,14 +98,16 @@ class WebSearchToolHandlerTest {
     @Test
     void toolDisabledReturnsFailure() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null,
-                10, 300, 300, false, false);
+                true, "tavily", 5, "env:SEARCH", null,
+                10, 300, 300, false);
         when(webSearchService.resolveConfig()).thenReturn(config);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "tc-1", "web_search", "{\"query\":\"test\"}");
         ToolDispatchContext ctx = new ToolDispatchContext(
-                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1");
+                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1",
+                null, null, null, null, null, null, null, new ToolDispatchContext.DispatchedFacts());
+        ctx.dispatchedFacts().provenance().searchTurn().bind(config);
 
         CompletableFuture<ToolCallResult> future =
                 handler.execute(call, ctx);
@@ -119,14 +123,16 @@ class WebSearchToolHandlerTest {
     void masterSwitchOffReturnsFailureEvenIfToolModeEnabled()
             throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                false, "tavily", 5, null, null,
-                10, 300, 300, true, false);
+                false, "tavily", 5, "env:SEARCH", null,
+                10, 300, 300, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "tc-1", "web_search", "{\"query\":\"test\"}");
         ToolDispatchContext ctx = new ToolDispatchContext(
-                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1");
+                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1",
+                null, null, null, null, null, null, null, new ToolDispatchContext.DispatchedFacts());
+        ctx.dispatchedFacts().provenance().searchTurn().bind(config);
 
         CompletableFuture<ToolCallResult> future =
                 handler.execute(call, ctx);
@@ -140,16 +146,18 @@ class WebSearchToolHandlerTest {
     @Test
     void emptyResultsReturnsNoResultsMessage() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null,
-                10, 300, 300, true, false);
+                true, "tavily", 5, "env:SEARCH", null,
+                10, 300, 300, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
-        when(webSearchService.search("test", null))
+        when(webSearchService.search(config, "test", null, null))
                 .thenReturn(List.of());
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "tc-1", "web_search", "{\"query\":\"test\"}");
         ToolDispatchContext ctx = new ToolDispatchContext(
-                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1");
+                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1",
+                null, null, null, null, null, null, null, new ToolDispatchContext.DispatchedFacts());
+        ctx.dispatchedFacts().provenance().searchTurn().bind(config);
 
         CompletableFuture<ToolCallResult> future =
                 handler.execute(call, ctx);
@@ -163,14 +171,16 @@ class WebSearchToolHandlerTest {
     @Test
     void malformedArgumentsReturnsFailure() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null,
-                10, 300, 300, true, false);
+                true, "tavily", 5, "env:SEARCH", null,
+                10, 300, 300, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "tc-1", "web_search", "{invalid json");
         ToolDispatchContext ctx = new ToolDispatchContext(
-                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1");
+                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1",
+                null, null, null, null, null, null, null, new ToolDispatchContext.DispatchedFacts());
+        ctx.dispatchedFacts().provenance().searchTurn().bind(config);
 
         CompletableFuture<ToolCallResult> future =
                 handler.execute(call, ctx);
@@ -182,14 +192,16 @@ class WebSearchToolHandlerTest {
     @Test
     void missingQueryReturnsFailure() throws Exception {
         WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null,
-                10, 300, 300, true, false);
+                true, "tavily", 5, "env:SEARCH", null,
+                10, 300, 300, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "tc-1", "web_search", "{}");
         ToolDispatchContext ctx = new ToolDispatchContext(
-                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1");
+                "tenant-1", "user-1", "proj-1", "corr-1", "conv-1",
+                null, null, null, null, null, null, null, new ToolDispatchContext.DispatchedFacts());
+        ctx.dispatchedFacts().provenance().searchTurn().bind(config);
 
         CompletableFuture<ToolCallResult> future =
                 handler.execute(call, ctx);

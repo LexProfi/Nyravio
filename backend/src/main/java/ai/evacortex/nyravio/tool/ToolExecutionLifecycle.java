@@ -72,6 +72,10 @@ final class ToolExecutionLifecycle {
         }
 
         if (!reservation.created()) {
+            if ("web_search".equals(call.name()) && reservation.state() == ToolExecutionLedger.State.SUCCEEDED) {
+                return CompletableFuture.completedFuture(new ToolCallResult.Denied(
+                        call.toolCallId(), call.name(), "Duplicate search skipped"));
+            }
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                     call.toolCallId(), call.name(),
                     "Tool command already recorded (" + reservation.state()

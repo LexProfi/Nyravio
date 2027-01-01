@@ -81,6 +81,11 @@ public final class ResponseProvenance {
                 ? "server:" + server.group(1).strip() : "action";
     }
 
+    private final ai.evacortex.nyravio.websearch.WebSearchTurn searchTurn =
+            new ai.evacortex.nyravio.websearch.WebSearchTurn();
+
+    public ai.evacortex.nyravio.websearch.WebSearchTurn searchTurn() { return searchTurn; }
+
     private final Map<String, Web> sources = new LinkedHashMap<>();
     private final Map<String, List<Integer>> searches = new LinkedHashMap<>();
     private final Map<String, SearchFailure.Kind> searchFailures = new LinkedHashMap<>();
@@ -93,10 +98,11 @@ public final class ResponseProvenance {
     private String project;
     private int number;
 
-    /** The caller key is null for the pre-dispatch search, otherwise the tool call id. */
+    /** Null keys are reserved for historical pre-dispatch evidence. */
     public synchronized String format(String key, List<WebSearchResult> hits) {
         List<Integer> ids = new ArrayList<>();
         List<String> blocks = new ArrayList<>();
+        int remaining = 8192;
         for (var hit : hits) {
             URI uri;
             try {
@@ -116,7 +122,11 @@ public final class ResponseProvenance {
                     clean(hit.title(), 200).isBlank() ? uri.getHost() : clean(hit.title(), 200), clean(text, 384)));
             if (ids.contains(source.index())) continue;
             ids.add(source.index());
-            blocks.add("[" + source.index() + "] " + source.title() + "\nURL: " + url + "\n" + text);
+            String block = "[" + source.index() + "] " + source.title() + "\nURL: " + source.url() + "\n" + text;
+            if (block.length() + 2 <= remaining) {
+                blocks.add(block);
+                remaining -= block.length() + 2;
+            }
         }
         if (blocks.isEmpty() && !hits.isEmpty()) {
             throw new SearchFailure(
@@ -128,7 +138,7 @@ public final class ResponseProvenance {
     }
 
     private static String clean(String text, int max) {
-        return text == null ? "" : text.substring(0, Math.min(text.length(), max)).replaceAll("[\\p{Cntrl}]+", " ");
+        return text == null ? "" : text.substring(0, text.offsetByCodePoints(0, Math.min(text.codePointCount(0, text.length()), max))).replaceAll("[\\p{Cntrl}]+", " ");
     }
 
     public synchronized void activity(String name, String outcome, Long duration, int found) {
@@ -147,7 +157,7 @@ public final class ResponseProvenance {
         String outcome = switch (result) {
             case ToolCallResult.Denied d -> switch (d.reason()) {
                 case "Tool approval expired" -> "expired";
-                case "Sequence cancelled before execution" -> "skipped";
+                case "Sequence cancelled before execution", "Duplicate search skipped" -> "skipped";
                 case "Tool execution was rejected by user" -> "declined";
                 case "Tool execution was cancelled", "Tool execution cancelled" -> "cancelled";
                 default -> "denied";
