@@ -36,6 +36,10 @@ public interface BuiltInToolHandler {
 
     ToolDefinition toolDefinition();
 
+    default ToolDefinition definitionFor(ai.evacortex.nyravio.llm.ChatCompletionRequest request) {
+        return toolDefinition();
+    }
+
     ToolExecutionType executionType();
 
     default boolean availableFor(ai.evacortex.nyravio.llm.ChatCompletionRequest request,

@@ -102,6 +102,7 @@ const labels = new Map<string, [string, string]>([
 const outcomes = new Map(
 	Object.entries({
 		completed: 'Completed',
+		partial: 'Partially completed',
 		empty: 'No matches',
 		unchanged: 'No change',
 		declined: 'Declined',

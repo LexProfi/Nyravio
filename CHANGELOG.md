@@ -7,6 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) preserves the detailed change history.
 
 ## [Unreleased]
+### Image generation
+
+- View generated images inline with per-image loading, download retry, keyboard navigation and touch controls. Details and confirmed actions use the selected image. Editing its prompt prepares a draft.
+- Preserve valid images from mixed responses and account for potentially billed entries. Distinguish removed images in authorized history with migration V108. Deleting another user’s image now returns the same response as a missing image.
+
+- Select a connection and image model explicitly. Existing installations must review their image settings before generating again.
+- Use current GPT Image parameters, validate PNG and JPEG results, and preserve rolling quotas across concurrent requests and file deletion. Image previews now show progress until decoded.
+
 
 ### Web search
 

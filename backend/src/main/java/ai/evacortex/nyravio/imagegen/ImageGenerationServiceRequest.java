@@ -23,5 +23,8 @@ public record ImageGenerationServiceRequest(
         String tenantId,
         String userId,
         String threadId,
-        String modelId
+        String modelId,
+        ImageGenerationConfig policy,
+        ai.evacortex.nyravio.llm.ExecutionControl control,
+        String sourceMetadata
 ) {}

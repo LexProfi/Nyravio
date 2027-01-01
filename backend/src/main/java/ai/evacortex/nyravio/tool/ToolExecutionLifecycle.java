@@ -120,9 +120,7 @@ final class ToolExecutionLifecycle {
                 event = "DISPATCH_DENIED";
                 audit.lifecycle(context, call, AuditAction.TOOL_DENIED);
             } else {
-                String error = result instanceof ToolCallResult.Failure failure
-                        ? failure.errorMessage() : "";
-                state = error.startsWith("UNKNOWN:")
+                state = result instanceof ToolCallResult.Failure failure && failure.outcomeUnknown()
                         ? ToolExecutionLedger.State.UNKNOWN
                         : ToolExecutionLedger.State.FAILED;
                 event = state == ToolExecutionLedger.State.UNKNOWN
@@ -281,6 +279,8 @@ final class ToolExecutionLifecycle {
                 }
                 if (result instanceof ToolCallResult.Denied) {
                     executionLedger.markDenied(context, call, reservation);
+                } else if (result instanceof ToolCallResult.Failure error && error.outcomeUnknown()) {
+                    executionLedger.markUnknown(context, call, reservation);
                 } else {
                     executionLedger.markFailed(context, call, reservation);
                 }

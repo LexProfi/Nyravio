@@ -20,6 +20,7 @@ import { HttpError } from '#lib/api/types.ts';
 
 vi.mock('#lib/admin/api.ts', () => ({
 	adminApi: {
+		listLlmProviders: vi.fn(async () => []),
 		getConfig: vi.fn(),
 		writeConfig: vi.fn()
 	}
@@ -148,7 +149,7 @@ describe('ImageGenerationConfig', () => {
 					maxImagesPerRequest: 4,
 					defaultSize: '1024x1024',
 					defaultQuality: 'standard',
-					defaultStyle: 'natural',
+					outputFormat: 'png',
 					callTimeoutSeconds: 60
 				})
 			});
@@ -222,4 +223,17 @@ describe('ImageGenerationConfig', () => {
 		const sizesInput = screen.getByLabelText('Allowed sizes') as HTMLInputElement;
 		expect(sizesInput.value).toBe('1024x1024, 1024x1792, 1792x1024');
 	});
+});
+
+it('resets extended quality when switching to an older model', async () => {
+	vi.mocked(adminApi.getConfig).mockResolvedValue({
+		...FULL_CONFIG,
+		value: { ...FULL_CONFIG.value, modelId: 'gpt-image-2.6-flare', defaultQuality: 'max' }
+	});
+	render(ImageGenerationConfig);
+	const model = await screen.findByLabelText('Image model');
+	const quality = screen.getByLabelText('Default quality') as HTMLSelectElement;
+	expect(quality.value).toBe('max');
+	await fireEvent.input(model, { target: { value: 'gpt-image-2' } });
+	expect(quality.value).toBe('auto');
 });

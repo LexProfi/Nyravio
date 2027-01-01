@@ -83,6 +83,22 @@ class ToolExecutionLifecycleTest {
     }
 
     @Test
+    void ambiguousProviderResponseIsUnknownInBothLedgerAndAudit() {
+        TenantContext.set("tenant");
+        var image = new AccumulatedToolCall(0, "id", "generate_image", "{}");
+        when(ledger.reserve(context, image)).thenReturn(reservation);
+        when(ledger.markStarted(context, image, reservation)).thenReturn(true);
+        var failure = new ToolCallResult.Failure("id", "generate_image", "UNKNOWN: lost provider response");
+        var snapshot = AsyncContextSnapshot.captureRequiringTenant();
+        var result = lifecycle.dispatch(image, context, snapshot, token ->
+                lifecycle.execute(image, context, token, snapshot, () -> CompletableFuture.completedFuture(failure)));
+        assertThat(result.join()).isSameAs(failure);
+        verify(ledger).markUnknown(context, image, reservation);
+        verify(ledger, never()).markFailed(context, image, reservation);
+        verify(ledger).recordOutcome(context, image, ToolExecutionLedger.State.UNKNOWN, "OUTCOME_UNDETERMINED");
+    }
+
+    @Test
     void oversizedEvidenceFailsBeforeDurableSuccess() {
         TenantContext.set("tenant");
         when(ledger.markStarted(context, call, reservation)).thenReturn(true);

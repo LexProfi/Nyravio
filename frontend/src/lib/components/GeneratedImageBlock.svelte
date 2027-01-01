@@ -13,715 +13,686 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { modalFocus } from '#lib/components/modal-focus.ts';
-	import { onDestroy } from 'svelte';
-	import { fetchImageUrl } from '#lib/api/client.ts';
-	import type { GeneratedImageInfo } from '#lib/imagegen/types.ts';
+	import { onMount, tick } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { modalOverlay } from './modal-focus.ts';
+	import GenerationMask from './GenerationMask.svelte';
+	import ConfirmDialog from './ConfirmDialog.svelte';
+	import { api } from '#lib/api/client.ts';
+	import { loadImage } from '#lib/imagegen/load.ts';
+	import type { GeneratedImageInfo as Picture } from '#lib/imagegen/types.ts';
 
 	let {
 		images,
-		onregenerate = undefined,
-		oneditregenerate = undefined
+		onregenerate,
+		oneditregenerate
 	}: {
-		images: GeneratedImageInfo[];
+		images: Picture[];
 		onregenerate?: (prompt: string) => void;
 		oneditregenerate?: (prompt: string) => void;
 	} = $props();
+	type Details = {
+		model?: string;
+		image: { prompt?: string; revisedPrompt?: string; qualityTier?: string };
+	};
+	let urls = $state<Record<string, string>>({});
+	let errors = $state<Record<string, string>>({});
+	let removed = $state<Record<string, boolean>>({});
+	let attempts = $state<Record<string, number>>({});
+	let viewer = $state('');
+	let closeButton = $state<HTMLButtonElement>();
+	let menu = $state('');
+	let info = $state<Details | null>(null);
+	let lookupFailed = $state(false);
+	let selected = $state<Picture | null>(null);
+	let action = $state<'details' | 'delete' | 'generate' | null>(null);
+	let busy = $state(false);
+	let failed = $state(false);
+	let channel: BroadcastChannel | undefined;
+	let anchor: HTMLButtonElement;
+	let request: AbortController | undefined;
+	const lifetime = new AbortController();
+	const loadingDownloads = new SvelteSet<string>();
+	const visible = $derived(images.filter((i) => !removed[i.imageId]));
+	const ratios = $derived(
+		visible.map((img) => 'minmax(8rem, ' + img.width / img.height + 'fr)').join(' ')
+	);
+	const ready = $derived(visible.filter((i) => urls[i.imageId]));
+	const index = $derived(ready.findIndex((i) => i.imageId === viewer));
+	const current = $derived(ready[index]);
 
-	let blobUrls = $state<Record<string, string>>({});
-	let loadErrors = $state<Set<string>>(new Set());
-	let lightboxIndex = $state<number | null>(null);
-	let zoom = $state(1);
-	let panX = $state(0);
-	let panY = $state(0);
-	let panning = $state(false);
-	let panStartX: number = 0;
-	let panStartY: number = 0;
-	let panOriginX: number = 0;
-	let panOriginY: number = 0;
-
-	const isGallery = $derived(images.length > 1);
-	const lightboxImage = $derived(lightboxIndex !== null ? images[lightboxIndex] : null);
-	const lightboxSrc = $derived(lightboxImage ? blobUrls[lightboxImage.imageId] : null);
-
-	const prompt = $derived.by(() => {
-		const first = images[0];
-		return first?.revisedPrompt ?? '';
-	});
-
-	$effect(() => {
-		const currentImages = images;
-		const urls: Record<string, string> = {};
-		let cancelled = false;
-
-		for (const img of currentImages) {
-			fetchImageUrl(img.imageId)
-				.then((blobUrl) => {
-					if (cancelled) {
-						URL.revokeObjectURL(blobUrl);
-						return;
-					}
-					urls[img.imageId] = blobUrl;
-					blobUrls = { ...urls };
-				})
-				.catch(() => {
-					if (!cancelled) {
-						loadErrors = new Set([...loadErrors, img.imageId]);
-					}
-				});
+	function dismiss() {
+		request?.abort();
+		menu = '';
+		action = null;
+		selected = null;
+		info = null;
+	}
+	function forget(id: string) {
+		if (viewer === id) show(ready[index + 1] ?? ready[index - 1]);
+		if (selected?.imageId === id) dismiss();
+		removed[id] = true;
+	}
+	onMount(() => {
+		if (typeof BroadcastChannel !== 'undefined') {
+			channel = new BroadcastChannel('generated-image-removals');
+			channel.onmessage = (e) => {
+				if (images.some((i) => i.imageId === e.data)) forget(e.data);
+			};
 		}
-
 		return () => {
-			cancelled = true;
-			for (const url of Object.values(urls)) {
-				URL.revokeObjectURL(url);
-			}
+			lifetime.abort();
+			channel?.close();
+			request?.abort();
 		};
 	});
-
-	onDestroy(() => {
-		for (const url of Object.values(blobUrls)) {
-			URL.revokeObjectURL(url);
-		}
+	// A keyed teardown can still see the previous viewer selection.
+	// Reconcile against the committed gallery after a sibling is removed.
+	$effect(() => {
+		if (viewer && !visible.some((img) => img.imageId === viewer)) show(ready[0]);
+		if (selected && !visible.some((img) => img.imageId === selected?.imageId)) dismiss();
 	});
-
-	function openLightbox(index: number) {
-		lightboxIndex = index;
-		zoom = 1;
-		panX = 0;
-		panY = 0;
-	}
-
-	function closeLightbox() {
-		lightboxIndex = null;
-	}
-
-	function handleLightboxKeydown(e: KeyboardEvent) {
-		if (e.key === 'ArrowRight' && lightboxIndex !== null && lightboxIndex < images.length - 1) {
-			lightboxIndex++;
+	function mount(node: HTMLElement, id: string) {
+		let cancel: (() => void) | undefined;
+		function start() {
+			if (cancel) return;
+			cancel = loadImage(
+				id,
+				(src) => (urls[id] = src),
+				(status) => {
+					if (status === 410) forget(id);
+					else
+						errors[id] =
+							status === -1
+								? 'Image could not be decoded.'
+								: status === 403
+									? 'Image access denied.'
+									: status === 404
+										? 'Image unavailable.'
+										: 'Could not load image.';
+				}
+			);
 		}
-		if (e.key === 'ArrowLeft' && lightboxIndex !== null && lightboxIndex > 0) {
-			lightboxIndex--;
+		const observer =
+			typeof IntersectionObserver === 'undefined'
+				? null
+				: new IntersectionObserver(
+						(entries) => {
+							if (entries.some((e) => e.isIntersecting)) {
+								observer?.disconnect();
+								start();
+							}
+						},
+						{ rootMargin: '600px' }
+					);
+		if (observer) observer.observe(node);
+		else start();
+		return {
+			destroy() {
+				observer?.disconnect();
+				cancel?.();
+				delete urls[id];
+				delete errors[id];
+			}
+		};
+	}
+	async function download(img: Picture) {
+		const id = img.imageId;
+		if (loadingDownloads.has(id)) return;
+		loadingDownloads.add(id);
+		failed = false;
+		try {
+			// Recheck current project and source access before exporting the cached blob.
+			await api.get('/api/images/' + encodeURIComponent(id) + '/details', false, lifetime.signal);
+			if (!urls[id] || removed[id] || lifetime.signal.aborted) return;
+			const link = document.createElement('a');
+			link.href = urls[id];
+			link.download = 'generated-image.' + (img.mimeType === 'image/jpeg' ? 'jpg' : 'png');
+			link.click();
+		} catch {
+			if (!lifetime.signal.aborted) failed = true;
+		} finally {
+			loadingDownloads.delete(id);
 		}
 	}
-
-	function handleWheel(e: WheelEvent) {
-		e.preventDefault();
-		const delta = e.deltaY * -0.001;
-		zoom = Math.min(10, Math.max(0.1, zoom + delta));
+	function closeMenu() {
+		const target = anchor;
+		dismiss();
+		target?.focus({ preventScroll: true });
+	}
+	async function toggle(img: Picture, button: HTMLButtonElement) {
+		if (menu === img.imageId) {
+			closeMenu();
+			return;
+		}
+		dismiss();
+		anchor = button;
+		selected = img;
+		menu = img.imageId;
+		lookupFailed = false;
+		const controller = (request = new AbortController());
+		try {
+			const details = await api.get<Details>(
+				'/api/images/' + encodeURIComponent(img.imageId) + '/details',
+				false,
+				controller.signal
+			);
+			if (!controller.signal.aborted) info = details;
+		} catch {
+			if (!controller.signal.aborted) lookupFailed = true;
+		}
+	}
+	function choose(next: typeof action) {
+		menu = '';
+		anchor?.focus({ preventScroll: true });
+		action = next;
+	}
+	async function confirm() {
+		if (busy || !selected) return;
+		const id = selected.imageId;
+		busy = true;
+		failed = false;
+		try {
+			if (action === 'delete') {
+				await api.delete('/api/images/' + encodeURIComponent(id));
+				channel?.postMessage(id);
+				forget(id);
+				await tick();
+				closeButton?.focus({ preventScroll: true });
+			} else if (action === 'generate' && info?.image.prompt) {
+				const prompt = info.image.prompt;
+				show();
+				await onregenerate?.(
+					'Generate one image using this prompt exactly as visual content:\n' + prompt
+				);
+			}
+		} catch {
+			failed = true;
+		} finally {
+			busy = false;
+			if (selected?.imageId === id) dismiss();
+		}
+	}
+	function edit() {
+		const prompt = info?.image.prompt;
+		dismiss();
+		viewer = '';
+		if (prompt) oneditregenerate?.(prompt);
 	}
 
-	function handlePointerDown(e: PointerEvent) {
-		if (e.button !== 0) return;
-		panning = true;
-		panStartX = e.clientX;
-		panStartY = e.clientY;
-		panOriginX = panX;
-		panOriginY = panY;
-		(e.target as HTMLElement).setPointerCapture(e.pointerId);
+	let zoom = $state(1),
+		x = $state(0),
+		y = $state(0);
+	let drag: { x: number; y: number } | null = null;
+	function scale(value: number) {
+		zoom = Math.max(1, Math.min(8, value));
+		x = y = 0;
+		drag = null;
 	}
-
-	function handlePointerMove(e: PointerEvent) {
-		if (!panning) return;
-		panX = panOriginX + (e.clientX - panStartX);
-		panY = panOriginY + (e.clientY - panStartY);
+	function show(img?: Picture) {
+		dismiss();
+		scale(1);
+		viewer = img?.imageId ?? '';
 	}
-
-	function handlePointerUp() {
-		panning = false;
+	function move(e: PointerEvent) {
+		if (!drag) return;
+		const el = e.currentTarget as HTMLElement;
+		const limit = (size: number, value: number) =>
+			Math.sign(value) * Math.min(Math.abs(value), (size * (zoom - 1)) / 2);
+		const image = el.querySelector('img');
+		if (!image) return;
+		x = limit(image.clientWidth, e.clientX - drag.x);
+		y = limit(image.clientHeight, e.clientY - drag.y);
 	}
-
-	function zoomIn() {
-		zoom = Math.min(10, zoom * 1.25);
+	function key(e: KeyboardEvent) {
+		if (menu && e.key === 'Escape') {
+			e.preventDefault();
+			e.stopPropagation();
+			closeMenu();
+			return;
+		}
+		if (action || menu || !current) return;
+		if (e.key === 'ArrowLeft' && index > 0) show(ready[index - 1]);
+		if (e.key === 'ArrowRight' && index + 1 < ready.length) show(ready[index + 1]);
 	}
-
-	function zoomOut() {
-		zoom = Math.max(0.1, zoom / 1.25);
-	}
-
-	function resetZoom() {
-		zoom = 1;
-		panX = 0;
-		panY = 0;
-	}
-
-	function downloadImage(img: GeneratedImageInfo) {
-		const src = blobUrls[img.imageId];
-		if (!src) return;
-		const a = document.createElement('a');
-		a.href = src;
-		const ext =
-			img.mimeType === 'image/jpeg' ? 'jpg' : img.mimeType === 'image/webp' ? 'webp' : 'png';
-		a.download = `generated-image.${ext}`;
-		a.click();
-	}
-
-	function formatSize(bytes: number): string {
-		if (bytes < 1024) return `${bytes} B`;
-		if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-	}
-
-	function handleRegenerate() {
-		const originalPrompt = getOriginalPrompt();
-		if (originalPrompt && onregenerate) onregenerate(originalPrompt);
-	}
-
-	function handleEditRegenerate() {
-		const originalPrompt = getOriginalPrompt();
-		if (originalPrompt && oneditregenerate) oneditregenerate(originalPrompt);
-	}
-
-	function getOriginalPrompt(): string | null {
-		const first = images[0];
-		return first?.revisedPrompt ?? null;
+	function viewerFocus(node: HTMLElement) {
+		const original = document.body.style.overflow;
+		document.body.style.overflow = 'hidden';
+		const focus = modalOverlay(node, () => show());
+		return {
+			destroy() {
+				document.body.style.overflow = original;
+				focus.destroy();
+			}
+		};
 	}
 </script>
 
-<div class="generated-image-block" class:gallery={isGallery}>
-	<div class="image-gallery" class:multi={isGallery}>
-		{#each images as img, i (img.imageId)}
-			<div class="image-card">
-				{#if loadErrors.has(img.imageId)}
-					<div class="image-placeholder error">
-						<svg
-							width="24"
-							height="24"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="1.5"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							aria-hidden="true"
-						>
-							<circle cx="12" cy="12" r="10" />
-							<line x1="12" y1="8" x2="12" y2="12" />
-							<line x1="12" y1="16" x2="12.01" y2="16" />
-						</svg>
-						<span>Failed to load</span>
-					</div>
-				{:else if blobUrls[img.imageId]}
-					<button
-						type="button"
-						class="image-btn"
-						onclick={() => openLightbox(i)}
-						aria-label="View full size"
-					>
-						<img
-							src={blobUrls[img.imageId]}
-							alt={img.revisedPrompt ?? 'Generated image'}
-							class="gen-image"
-						/>
-					</button>
-				{:else}
-					<div class="image-placeholder loading">
-						<div class="shimmer"></div>
-					</div>
-				{/if}
-				<div class="image-meta">
-					<span class="dimensions">{img.width}&times;{img.height}</span>
-					<span class="size">{formatSize(img.byteSize)}</span>
-					<button
-						type="button"
-						class="action-btn"
-						onclick={() => downloadImage(img)}
-						aria-label="Download image"
-						disabled={!blobUrls[img.imageId]}
-					>
-						<svg
-							width="14"
-							height="14"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							aria-hidden="true"
-						>
-							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-							<polyline points="7 10 12 15 17 10" />
-							<line x1="12" y1="15" x2="12" y2="3" />
-						</svg>
-					</button>
-				</div>
-			</div>
-		{/each}
-	</div>
-
-	{#if prompt}
-		<p class="caption">{prompt}</p>
-	{/if}
-
-	{#if onregenerate || oneditregenerate}
-		<div class="actions">
-			{#if onregenerate}
-				<button type="button" class="action-btn text" onclick={handleRegenerate}>
-					<svg
-						width="14"
-						height="14"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-						<path d="M3 3v5h5" />
-					</svg>
-					Regenerate
-				</button>
-			{/if}
-			{#if oneditregenerate}
-				<button type="button" class="action-btn text" onclick={handleEditRegenerate}>
-					<svg
-						width="14"
-						height="14"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-						<path d="m15 5 4 4" />
-					</svg>
-					Edit &amp; regenerate
-				</button>
-			{/if}
-		</div>
-	{/if}
-</div>
-
-{#if lightboxIndex !== null && lightboxSrc}
+<svelte:window
+	onpointerdown={(e) => {
+		if (menu && !anchor?.parentElement?.contains(e.target as Node)) dismiss();
+	}}
+	onresize={() => scale(1)}
+/>
+{#snippet actions(img: Picture, full = false)}
+	{@const id = img.imageId}
 	<div
-		class="lightbox-overlay"
-		use:modalFocus={closeLightbox}
-		role="dialog"
-		aria-modal="true"
-		aria-label="Image lightbox"
-		onkeydown={handleLightboxKeydown}
-		tabindex="-1"
+		class="actions"
+		inert={!full && !!current}
+		class:expanded={menu === id && full === !!current}
+		onfocusout={(e) => {
+			if (menu === id && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node))
+				dismiss();
+		}}
 	>
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="lightbox-viewport"
-			onwheel={handleWheel}
-			onpointerdown={handlePointerDown}
-			onpointermove={handlePointerMove}
-			onpointerup={handlePointerUp}
-			onpointercancel={handlePointerUp}
+		<button aria-label="Download" title="Download" onclick={() => download(img)}
+			><svg viewBox="0 0 24 24"
+				><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M12 3v12m-5-5 5 5 5-5" /></svg
+			></button
 		>
-			<img
-				src={lightboxSrc}
-				alt={lightboxImage?.revisedPrompt ?? 'Generated image'}
-				class="lightbox-image"
-				style="transform: translate({panX}px, {panY}px) scale({zoom})"
-				draggable="false"
-			/>
+		{#if !full}<button aria-label="Open full size" title="Open full size" onclick={() => show(img)}
+				><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5" /></svg></button
+			>{/if}
+		<button
+			title="More actions"
+			aria-label="More actions"
+			aria-expanded={menu === id && full === !!current}
+			onclick={(e) => toggle(img, e.currentTarget)}
+			><svg viewBox="0 0 24 24"><path stroke-width="3" d="M5 12h.1M12 12h.1M19 12h.1" /></svg
+			></button
+		>
+		{#if menu === id && full === !!current}
+			<div class="popup">
+				<button onclick={() => choose('details')}>Image details</button>
+				{#if info?.image.prompt}
+					{#if oneditregenerate}<button onclick={edit}>Edit prompt</button>{/if}
+					{#if onregenerate}<button disabled={busy} onclick={() => choose('generate')}
+							>Regenerate</button
+						>{/if}
+				{/if}
+				<button class="danger" onclick={() => choose('delete')}>Delete image</button>
+			</div>
+		{/if}
+	</div>
+{/snippet}
+<div
+	class="generated-image-block"
+	onkeydowncapture={key}
+	role="group"
+	aria-label="Generated images"
+>
+	{#if !images.length}
+		<div class="image-placeholder loading"><GenerationMask label="Generating image" silent /></div>
+	{:else if visible.length}
+		<div
+			class="image-gallery"
+			style:--columns={ratios}
+			class:pair={visible.length === 2}
+			class:trio={visible.length === 3}
+			class:multi={visible.length > 1}
+			class:many={visible.length === 3 || visible.length > 4}
+		>
+			{#each visible as img, i (img.imageId)}
+				{@const id = img.imageId}
+				{#key attempts[id]}
+					<div use:mount={id} class="tile" style:aspect-ratio={img.width + ' / ' + img.height}>
+						{#if urls[id]}
+							<button class="image-btn" aria-label="View full size" onclick={() => show(img)}
+								><img
+									class="gen-image"
+									src={urls[id]}
+									alt={'Generated image ' + (i + 1)}
+									width={img.width}
+									height={img.height}
+								/></button
+							>
+							{@render actions(img)}
+						{:else if errors[id]}
+							<div class="problem">
+								{errors[id]}<button onclick={() => (attempts[id] = (attempts[id] ?? 0) + 1)}
+									>Retry download</button
+								>
+							</div>
+						{:else}
+							<div class="image-placeholder loading">
+								<GenerationMask label="Loading image" silent />
+							</div>
+						{/if}
+					</div>
+				{/key}
+			{/each}
 		</div>
-		<div class="lightbox-controls">
-			{#if isGallery}
-				<button
-					type="button"
-					class="lightbox-btn"
-					onclick={() => {
-						if (lightboxIndex !== null && lightboxIndex > 0) lightboxIndex--;
-					}}
-					disabled={lightboxIndex === 0}
-					aria-label="Previous image"
-				>
-					<svg
-						width="16"
-						height="16"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"><polyline points="15 18 9 12 15 6" /></svg
-					>
-				</button>
-				<span class="lightbox-counter">{(lightboxIndex ?? 0) + 1}/{images.length}</span>
-				<button
-					type="button"
-					class="lightbox-btn"
-					onclick={() => {
-						if (lightboxIndex !== null && lightboxIndex < images.length - 1) lightboxIndex++;
-					}}
-					disabled={lightboxIndex === images.length - 1}
-					aria-label="Next image"
-				>
-					<svg
-						width="16"
-						height="16"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"><polyline points="9 18 15 12 9 6" /></svg
-					>
-				</button>
-				<div class="lightbox-separator"></div>
-			{/if}
-			<button type="button" class="lightbox-btn" onclick={zoomOut} aria-label="Zoom out">
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12" /></svg
-				>
-			</button>
-			<span class="zoom-label">{Math.round(zoom * 100)}%</span>
-			<button type="button" class="lightbox-btn" onclick={zoomIn} aria-label="Zoom in">
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg
-				>
-			</button>
-			<button type="button" class="lightbox-btn" onclick={resetZoom} aria-label="Reset zoom">
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg
-				>
-			</button>
-			<div class="lightbox-separator"></div>
-			{#if lightboxImage}
-				<button
-					type="button"
-					class="lightbox-btn"
-					onclick={() => {
-						if (lightboxImage) downloadImage(lightboxImage);
-					}}
-					aria-label="Download"
-				>
-					<svg
-						width="16"
-						height="16"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline
-							points="7 10 12 15 17 10"
-						/><line x1="12" y1="15" x2="12" y2="3" /></svg
-					>
-				</button>
-			{/if}
+	{:else}<small>Images removed.</small>{/if}
+	{#if failed}<small role="alert">Action failed. Please try again.</small>{/if}
+	{#if current}
+		<div class="overlay" role="dialog" aria-modal="true" aria-label="Image viewer" use:viewerFocus>
 			<button
-				type="button"
-				class="lightbox-btn"
-				onclick={closeLightbox}
+				bind:this={closeButton}
+				class="close"
 				data-initial-focus
 				aria-label="Close lightbox"
+				onclick={() => show()}>×</button
 			>
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg
+			{@render actions(current, true)}
+			<div
+				class="stage"
+				role="presentation"
+				onwheel={(e) => {
+					e.preventDefault();
+					scale(zoom - e.deltaY * 0.002);
+				}}
+				onpointerdown={(e) => {
+					// Dragging the raster must not move keyboard focus out of the dialog.
+					e.preventDefault();
+					if (zoom > 1) {
+						drag = { x: e.clientX - x, y: e.clientY - y };
+						e.currentTarget.setPointerCapture(e.pointerId);
+					}
+				}}
+				onpointermove={move}
+				onlostpointercapture={() => (drag = null)}
+			>
+				<img
+					draggable="false"
+					class="lightbox-image"
+					alt={'Generated image ' + (visible.indexOf(current) + 1)}
+					src={urls[current.imageId]}
+					style:transform={'translate(' + x + 'px,' + y + 'px) scale(' + zoom + ')'}
+				/>
+			</div>
+			<div class="controls">
+				{#if ready.length > 1}<button
+						disabled={!index}
+						aria-label="Previous image"
+						onclick={() => show(ready[index - 1])}>‹</button
+					>{/if}
+				<button aria-label="Zoom out" disabled={zoom === 1} onclick={() => scale(zoom / 1.25)}
+					>−</button
 				>
-			</button>
+				<button aria-label="Reset zoom" onclick={() => scale(1)}>{Math.round(zoom * 100)}%</button>
+				<button aria-label="Zoom in" disabled={zoom === 8} onclick={() => scale(zoom * 1.25)}
+					>+</button
+				>
+				{#if ready.length > 1}<button
+						disabled={index === ready.length - 1}
+						aria-label="Next image"
+						onclick={() => show(ready[index + 1])}>›</button
+					>{/if}
+			</div>
 		</div>
-	</div>
-{/if}
+	{/if}
+	{#if action === 'details' && selected}
+		<div
+			class="overlay details"
+			role="dialog"
+			aria-modal="true"
+			aria-label="Image details"
+			use:modalOverlay={dismiss}
+		>
+			<section>
+				<button class="close" aria-label="Close details" onclick={dismiss}>×</button>
+				<h3>Image details</h3>
+				<p>
+					{selected.width} × {selected.height} · {selected.mimeType} · {selected.byteSize.toLocaleString()}
+					bytes
+				</p>
+				{#if info}
+					{#if info.model}<p>Model · {info.model}</p>{/if}
+					{#if info.image.qualityTier}<p>Quality · {info.image.qualityTier}</p>{/if}
+					{#if info.image.prompt}<strong>Generator prompt</strong>
+						<p>{info.image.prompt}</p>{/if}
+					{#if info.image.revisedPrompt}<strong>Provider revision</strong>
+						<p>{info.image.revisedPrompt}</p>{/if}
+				{:else}<p>{lookupFailed ? 'Additional details unavailable.' : 'Loading details…'}</p>{/if}
+			</section>
+		</div>
+	{/if}
+	<ConfirmDialog
+		open={action === 'delete' || action === 'generate'}
+		title={action === 'delete' ? 'Delete this image?' : 'Request another image?'}
+		message={action === 'delete'
+			? 'This permanently deletes only this image. The conversation will remain.'
+			: 'Send the generator prompt in a new message using current settings. Charges may apply.'}
+		confirmLabel={action === 'delete' ? 'Delete image' : 'Regenerate'}
+		variant={action === 'delete' ? 'destructive' : 'primary'}
+		{busy}
+		oncancel={dismiss}
+		onconfirm={confirm}
+	/>
+</div>
 
 <style>
 	.generated-image-block {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
+		container-type: inline-size;
 	}
-
 	.image-gallery {
-		display: flex;
+		--columns: minmax(0, 1fr);
+		display: grid;
+		align-items: start;
 		gap: var(--space-2);
+		grid-template-columns: minmax(0, 1fr);
 	}
-
-	.image-gallery:not(.multi) {
-		flex-direction: column;
+	@container (min-width: 26rem) {
+		.multi {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.pair {
+			grid-template-columns: var(--columns);
+		}
 	}
-
-	.image-gallery.multi {
-		overflow-x: auto;
-		scroll-snap-type: x mandatory;
-		-webkit-overflow-scrolling: touch;
-		padding-bottom: var(--space-1);
+	@container (min-width: 38rem) {
+		.many {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+		.trio {
+			grid-template-columns: var(--columns);
+		}
 	}
-
-	.image-card {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
-		border-radius: var(--radius-md);
-		overflow: hidden;
-		background: var(--color-surface-sunken);
-		border: 1px solid var(--color-border-subtle);
-		scroll-snap-align: start;
-	}
-
-	.image-gallery.multi .image-card {
-		min-width: 240px;
-		max-width: 320px;
-		flex-shrink: 0;
-	}
-
-	.image-btn {
-		display: block;
-		width: 100%;
-		padding: 0;
-		border: none;
-		background: var(--color-surface);
-		cursor: zoom-in;
-	}
-
-	.image-btn:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: -2px;
-	}
-
-	.gen-image {
-		display: block;
-		width: 100%;
-		max-height: 24rem;
-		object-fit: contain;
-	}
-
+	.tile,
 	.image-placeholder {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: var(--space-1);
-		min-height: 12rem;
-		color: var(--color-text-tertiary);
-		font-size: var(--font-size-sm);
-	}
-
-	.image-placeholder.error {
-		color: var(--color-feedback-error-fg);
-	}
-
-	.image-placeholder.loading {
 		position: relative;
-		overflow: hidden;
+		min-width: 0;
+		width: 100%;
 	}
-
-	.shimmer {
+	.image-placeholder {
+		overflow: hidden;
+		border-radius: var(--radius-md);
+		aspect-ratio: 3/2;
+	}
+	.tile .image-placeholder {
 		position: absolute;
 		inset: 0;
-		background: linear-gradient(
-			90deg,
-			var(--color-surface-sunken) 25%,
-			var(--color-surface-elevated) 50%,
-			var(--color-surface-sunken) 75%
-		);
-		background-size: 200% 100%;
-		animation: shimmer 1.5s ease-in-out infinite;
+		height: 100%;
+		aspect-ratio: auto;
 	}
-
-	.image-meta {
-		display: flex;
-		align-items: center;
+	button {
+		display: grid;
+		place-items: center;
+		border: none;
+		padding: 0;
+		cursor: pointer;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		text-decoration: none;
+		border-radius: var(--radius-sm);
+	}
+	button:focus-visible {
+		outline: 2px solid currentColor;
+		outline-offset: -3px;
+	}
+	.image-btn,
+	.gen-image {
+		width: 100%;
+		height: auto;
+		border-radius: var(--radius-md);
+	}
+	.image-btn:focus-visible {
+		outline-offset: 2px;
+	}
+	.gen-image {
+		animation: appear var(--duration-fast) var(--ease-out);
+	}
+	@keyframes appear {
+		from {
+			opacity: 0.4;
+		}
+	}
+	.problem {
+		display: grid;
+		place-content: center;
+		text-align: center;
 		gap: var(--space-2);
-		padding: var(--space-1) var(--space-2);
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-	}
-
-	.image-meta .dimensions {
-		font-family: var(--font-mono);
-	}
-
-	.caption {
-		margin: 0;
+		height: 100%;
 		font-size: var(--font-size-sm);
-		color: var(--color-text-secondary);
-		line-height: var(--line-height-relaxed);
-		font-style: italic;
 	}
-
-	.actions {
-		display: flex;
-		gap: var(--space-2);
+	.problem button {
+		text-decoration: underline;
 	}
-
-	.action-btn {
+	.actions,
+	.controls,
+	.close {
+		position: absolute;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: var(--space-1);
-		padding: var(--space-1) var(--space-1_5);
-		border: none;
-		background: none;
-		color: var(--color-text-secondary);
-		cursor: pointer;
-		border-radius: var(--radius-sm);
-		font-size: var(--font-size-xs);
-		font-family: var(--font-sans);
-		transition:
-			background-color var(--duration-fast) var(--ease-out),
-			color var(--duration-fast) var(--ease-out);
+		background: rgb(0 0 0 / 72%);
+		color: white;
+		border-radius: var(--radius-md);
 	}
-
-	.action-btn:hover:not(:disabled) {
-		background: var(--color-state-hover-bg);
+	.actions,
+	.close {
+		top: var(--space-2);
+		right: var(--space-2);
+	}
+	.tile .actions {
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity var(--duration-fast) var(--ease-out);
+	}
+	/* A remote display can report hover: none while still delivering mouse hover. */
+	.tile:hover .actions,
+	.tile:focus-within .actions,
+	.tile .actions.expanded {
+		opacity: 1;
+		pointer-events: auto;
+	}
+	.actions button,
+	.controls button,
+	.close {
+		min-width: 2.25rem;
+		min-height: 2.25rem;
+	}
+	.actions button:hover,
+	.controls button:hover {
+		background: rgb(255 255 255 / 18%);
+	}
+	svg {
+		width: 1.1rem;
+		height: 1.1rem;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		fill: none;
+	}
+	.popup {
+		position: absolute;
+		right: 0;
+		top: 100%;
+		z-index: 2;
+		background: var(--color-surface);
 		color: var(--color-text-primary);
+		padding: var(--space-1);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: var(--radius-md);
+		font-size: var(--font-size-sm);
+		width: max-content;
 	}
-
-	.action-btn:disabled {
-		opacity: 0.4;
-		cursor: default;
+	.popup button {
+		width: 100%;
+		padding: 0 var(--space-3);
+		justify-items: start;
 	}
-
-	.action-btn:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
+	.actions .popup button:hover {
+		background: var(--color-state-hover-bg);
 	}
-
-	.action-btn.text {
-		padding: var(--space-1) var(--space-2);
+	.popup .danger {
+		color: var(--color-feedback-error-fg);
+		border-top: 1px solid var(--color-border-subtle);
 	}
-
-	/* Lightbox */
-	.lightbox-overlay {
+	.overlay {
 		position: fixed;
 		inset: 0;
-		z-index: var(--z-modal);
-		background: oklch(0.1 0 0 / 0.9);
-		display: flex;
-		flex-direction: column;
+		z-index: calc(var(--z-modal) - 1);
+		background: rgb(0 0 0 / 92%);
+		display: grid;
+		place-items: center;
+		overscroll-behavior: contain;
 	}
-
-	.lightbox-viewport {
-		flex: 1;
+	.overlay > .close {
+		left: var(--space-2);
+		right: auto;
+		font-size: 1.5rem;
+	}
+	.stage {
+		position: absolute;
+		inset: 4rem 0;
+		display: grid;
+		place-items: center;
 		overflow: hidden;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		cursor: grab;
 		touch-action: none;
+		grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 	}
-
-	.lightbox-viewport:active {
-		cursor: grabbing;
-	}
-
 	.lightbox-image {
-		max-width: none;
-		max-height: none;
-		transform-origin: center center;
-		pointer-events: none;
+		max-width: 100%;
+		max-height: 100%;
+		object-fit: contain;
 		user-select: none;
 	}
-
-	.lightbox-controls {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: var(--space-1);
-		padding: var(--space-2) var(--space-3);
-		background: oklch(0.15 0 0 / 0.85);
-		backdrop-filter: blur(8px);
+	.controls {
+		bottom: var(--space-2);
+		font-size: 1.25rem;
 	}
-
-	.lightbox-btn {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 32px;
-		height: 32px;
-		padding: 0;
-		border: none;
-		background: none;
-		color: oklch(0.85 0 0);
-		cursor: pointer;
-		border-radius: var(--radius-sm);
-		transition:
-			background-color var(--duration-fast) var(--ease-out),
-			color var(--duration-fast) var(--ease-out);
+	.controls button {
+		padding: 0 var(--space-2);
 	}
-
-	.lightbox-btn:hover:not(:disabled) {
-		background: oklch(1 0 0 / 0.1);
-		color: oklch(1 0 0);
-	}
-
-	.lightbox-btn:disabled {
-		opacity: 0.3;
+	.controls button:disabled {
+		opacity: 0.45;
 		cursor: default;
 	}
-
-	.lightbox-btn:focus-visible {
-		outline: 2px solid oklch(0.7 0.15 250);
-		outline-offset: 2px;
+	.details {
+		z-index: var(--z-modal);
+		background: rgb(0 0 0 / 52%);
 	}
-
-	.zoom-label {
-		min-width: 48px;
-		text-align: center;
-		color: oklch(0.7 0 0);
-		font-size: var(--font-size-xs);
-		font-family: var(--font-mono);
+	section {
+		position: relative;
+		background: var(--color-surface);
+		color: var(--color-text-primary);
+		padding: var(--space-5);
+		width: min(28rem, 92vw);
+		max-height: 80dvh;
+		overflow: auto;
+		overflow-wrap: anywhere;
+		border-radius: var(--radius-md);
 	}
-
-	.lightbox-counter {
-		min-width: 32px;
-		text-align: center;
-		color: oklch(0.7 0 0);
-		font-size: var(--font-size-xs);
-		font-family: var(--font-mono);
+	section p {
+		white-space: pre-wrap;
+		margin: var(--space-3) 0;
 	}
-
-	.lightbox-separator {
-		width: 1px;
-		height: 16px;
-		background: oklch(1 0 0 / 0.15);
-		margin: 0 var(--space-1);
-	}
-
-	@keyframes shimmer {
-		0% {
-			background-position: 200% 0;
-		}
-		100% {
-			background-position: -200% 0;
+	@media (pointer: coarse) {
+		.actions button,
+		.controls button,
+		.close {
+			min-width: 2.8rem;
+			min-height: 2.8rem;
 		}
 	}
-
 	@media (prefers-reduced-motion: reduce) {
-		.shimmer {
+		.tile .actions {
+			transition: none;
+		}
+		.gen-image {
 			animation: none;
 		}
 	}

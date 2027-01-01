@@ -50,6 +50,10 @@ public sealed interface ToolCallResult {
         public Failure(String toolCallId, String toolName, String errorMessage) {
             this(toolCallId, toolName, errorMessage, false);
         }
+
+        public boolean outcomeUnknown() {
+            return errorMessage != null && errorMessage.startsWith("UNKNOWN:");
+        }
     }
 
     /** The tool call was denied by policy, approval, cancellation or expiration. */

@@ -339,7 +339,7 @@ public class ToolLoopOrchestrator {
                                             failed.set(true);
                                         }
                                         if (terminal instanceof ToolCallResult.Failure failure
-                                                && failure.errorMessage() != null && failure.errorMessage().startsWith("UNKNOWN:")) {
+                                                && failure.outcomeUnknown()) {
                                             iterationContext.executionControl().cancel();
                                         }
                                         return toolResult(terminal);
@@ -357,6 +357,14 @@ public class ToolLoopOrchestrator {
                         new StreamEvent.FinishEvent(FinishReason.STOP, null));
             }
             List<ToolCallResult> results = List.of(ordered);
+            if (results.stream().anyMatch(result -> result instanceof ToolCallResult.Failure failure
+                    && "generate_image".equals(failure.toolName()) && failure.outcomeUnknown())) {
+                return Flux.just(new StreamEvent.StatusEvent(null, "tool_execution",
+                                "Image outcome unknown", StatusPhase.COMPLETED),
+                        new StreamEvent.ContentDelta("Image generation could not be confirmed. "
+                                + "Check the provider before trying again. Charges may apply."),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null));
+            }
             ChatCompletionRequest validated = accumulator.validatedRequest();
             ChatCompletionRequest followUp = validated != null
                     ? buildFollowUpRequest(validated, calls, results)

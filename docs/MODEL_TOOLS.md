@@ -306,7 +306,7 @@ instructions use calculated values and do not assume formula execution.
 | read_artifact | Up to 4096 characters of the selected or latest active text version in the current chat, with offset and version for continuation |
 | search_knowledge | Authorized collections when the retrieval configuration allows tool use |
 | web_search | Look up current public information when [web search](WEB_SEARCH.md) and model access are enabled |
-| generate_image | Explicit raster-image requests when image generation is enabled |
+| generate_image | Explicit raster-image requests when [image generation](IMAGE_GENERATION.md) has an enabled, bound provider and model |
 
 Use **Settings → Tools → Allow conversation search** to opt in. It is off
 by default. An unassigned chat can search only other unassigned chats.

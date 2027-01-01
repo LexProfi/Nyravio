@@ -150,7 +150,7 @@ Tool execution controls include:
 - Persistent operation results and audit records.
 - Streamable HTTP connections and OAuth 2.1 support for compatible servers.
 
-Additional capabilities include configurable [web search](docs/WEB_SEARCH.md), image generation, and voice features.
+Additional capabilities include configurable [web search](docs/WEB_SEARCH.md), [image generation](docs/IMAGE_GENERATION.md), and voice features.
 
 **You determine which capabilities a model can access and under what conditions it can use them.**
 

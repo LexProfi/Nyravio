@@ -519,7 +519,11 @@ export async function downloadFile(fileId: string, filename: string): Promise<vo
 	URL.revokeObjectURL(objectUrl);
 }
 
-export async function fetchBlobUrl(path: string, errorLabel: string): Promise<string> {
+export async function fetchBlobUrl(
+	path: string,
+	errorLabel: string,
+	signal?: AbortSignal
+): Promise<string> {
 	const url = `${BASE_URL}${path}`;
 	const pinnedSessionSignal = getSessionSignal();
 
@@ -540,7 +544,11 @@ export async function fetchBlobUrl(path: string, errorLabel: string): Promise<st
 		try {
 			response = await fetch(url, {
 				headers,
-				signal: AbortSignal.any([pinnedSessionSignal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+				signal: AbortSignal.any([
+					pinnedSessionSignal,
+					AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+					...(signal ? [signal] : [])
+				])
 			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
@@ -626,8 +634,8 @@ export async function fetchFileText(fileId: string): Promise<string> {
 	return response.text();
 }
 
-export async function fetchImageUrl(imageId: string): Promise<string> {
-	return fetchBlobUrl(`/api/images/${encodeURIComponent(imageId)}`, 'image');
+export async function fetchImageUrl(imageId: string, signal?: AbortSignal): Promise<string> {
+	return fetchBlobUrl(`/api/images/${encodeURIComponent(imageId)}`, 'image', signal);
 }
 
 export const api = {

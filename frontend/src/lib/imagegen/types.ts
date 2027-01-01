@@ -26,7 +26,7 @@ export interface GeneratedImageInfo {
 }
 
 export interface ImageToolResult {
-	status: 'success';
+	status: 'success' | 'partial';
 	imageCount: number;
 	images: GeneratedImageInfo[];
 }
@@ -37,19 +37,26 @@ export function parseImageToolResult(result: string): ImageToolResult | null {
 		if (
 			typeof parsed !== 'object' ||
 			parsed === null ||
-			parsed.status !== 'success' ||
+			!['success', 'partial'].includes(parsed.status) ||
 			!Array.isArray(parsed.images) ||
-			parsed.images.length === 0
+			parsed.images.length === 0 ||
+			parsed.images.length > 10 ||
+			parsed.images.length !== parsed.imageCount ||
+			new Set(parsed.images.map((i: GeneratedImageInfo) => i.imageId)).size !== parsed.images.length
 		) {
 			return null;
 		}
 		for (const img of parsed.images) {
 			if (
 				typeof img.imageId !== 'string' ||
+				!/^[A-Za-z0-9_-]{1,128}$/.test(img.imageId) ||
+				img.imageId in Object.prototype ||
 				typeof img.url !== 'string' ||
 				typeof img.mimeType !== 'string' ||
-				typeof img.width !== 'number' ||
-				typeof img.height !== 'number' ||
+				!Number.isSafeInteger(img.width) ||
+				img.width <= 0 ||
+				!Number.isSafeInteger(img.height) ||
+				img.height <= 0 ||
 				typeof img.byteSize !== 'number'
 			) {
 				return null;

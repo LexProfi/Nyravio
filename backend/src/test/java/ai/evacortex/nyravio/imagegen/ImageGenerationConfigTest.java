@@ -212,4 +212,17 @@ class ImageGenerationConfigTest {
         assertThat(config.defaultSize())
                 .isEqualTo(ImageGenerationConfig.DEFAULT_SIZE);
     }
+
+    @Test void enabledSettingsRequireReviewedDestinationAndModernOptions() {
+        var config = new tools.jackson.databind.ObjectMapper().createObjectNode().put("enabled",true);
+        assertThat(ImageGenerationConfig.validSettings(config)).isFalse();
+        config.put("providerConnectionId","1").put("endpoint","https://api.openai.com/v1")
+                .put("modelId","gpt-image-2.6-flare");
+        assertThat(ImageGenerationConfig.validSettings(config)).isTrue();
+        assertThat(ImageGenerationConfig.validSettings(config.put("modelId","dall-e-3"))).isFalse();
+        config.put("modelId","gpt-image-2.6-flare").put("defaultQuality","standard");
+        assertThat(ImageGenerationConfig.validSettings(config)).isFalse();
+        config.put("enabled",false).put("endpoint","https://example.org/?token=secret");
+        assertThat(ImageGenerationConfig.validSettings(config)).isFalse();
+    }
 }

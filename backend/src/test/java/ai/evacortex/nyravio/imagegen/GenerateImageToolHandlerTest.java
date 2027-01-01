@@ -43,14 +43,14 @@ class GenerateImageToolHandlerTest {
     @Test
     void toolNameIsGenerateImage() {
         GenerateImageToolHandler handler = new GenerateImageToolHandler(
-                imageGenerationService, objectMapper);
+                imageGenerationService, objectMapper, Runnable::run);
         assertThat(handler.toolName()).isEqualTo("generate_image");
     }
 
     @Test
     void executionTypeIsResultBack() {
         GenerateImageToolHandler handler = new GenerateImageToolHandler(
-                imageGenerationService, objectMapper);
+                imageGenerationService, objectMapper, Runnable::run);
         assertThat(handler.executionType())
                 .isEqualTo(ToolExecutionType.RESULT_BACK);
     }
@@ -58,7 +58,7 @@ class GenerateImageToolHandlerTest {
     @Test
     void toolDefinitionIsNotNull() {
         GenerateImageToolHandler handler = new GenerateImageToolHandler(
-                imageGenerationService, objectMapper);
+                imageGenerationService, objectMapper, Runnable::run);
         assertThat(handler.toolDefinition()).isNotNull();
         assertThat(handler.toolDefinition().name())
                 .isEqualTo("generate_image");
@@ -69,7 +69,7 @@ class GenerateImageToolHandlerTest {
     @Test
     void happyPathReturnsSuccess() throws Exception {
         GenerateImageToolHandler handler = new GenerateImageToolHandler(
-                imageGenerationService, objectMapper);
+                imageGenerationService, objectMapper, Runnable::run);
 
         ImageGenerationServiceResult result =
                 new ImageGenerationServiceResult(List.of(
@@ -97,7 +97,7 @@ class GenerateImageToolHandlerTest {
     @Test
     void missingPromptReturnsFailure() throws Exception {
         GenerateImageToolHandler handler = new GenerateImageToolHandler(
-                imageGenerationService, objectMapper);
+                imageGenerationService, objectMapper, Runnable::run);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "tc-1", "generate_image", "{}");
@@ -114,7 +114,7 @@ class GenerateImageToolHandlerTest {
     @Test
     void rateLimitExceptionReturnsFailure() throws Exception {
         GenerateImageToolHandler handler = new GenerateImageToolHandler(
-                imageGenerationService, objectMapper);
+                imageGenerationService, objectMapper, Runnable::run);
 
         when(imageGenerationService.generateImages(any()))
                 .thenThrow(new RateLimitException("quota exceeded", 3600));
@@ -135,7 +135,7 @@ class GenerateImageToolHandlerTest {
     @Test
     void safetyRejectionReturnsFailure() throws Exception {
         GenerateImageToolHandler handler = new GenerateImageToolHandler(
-                imageGenerationService, objectMapper);
+                imageGenerationService, objectMapper, Runnable::run);
 
         when(imageGenerationService.generateImages(any()))
                 .thenThrow(new ImageGenerationException(
@@ -157,7 +157,7 @@ class GenerateImageToolHandlerTest {
     @Test
     void disabledFeatureReturnsFailure() throws Exception {
         GenerateImageToolHandler handler = new GenerateImageToolHandler(
-                imageGenerationService, objectMapper);
+                imageGenerationService, objectMapper, Runnable::run);
 
         when(imageGenerationService.generateImages(any()))
                 .thenThrow(new ImageGenerationException(
@@ -178,7 +178,7 @@ class GenerateImageToolHandlerTest {
 
     @Test
     void invalidOptionsNeverReachTheImageService() {
-        var handler = new GenerateImageToolHandler(imageGenerationService, objectMapper);
+        var handler = new GenerateImageToolHandler(imageGenerationService, objectMapper, Runnable::run);
         var context = new ToolDispatchContext("t1", "u1", null, "corr-1", "conv-1", Map.of());
         for (String field : List.of("\"count\":0", "\"count\":1.5", "\"count\":5", "\"style\":\"other\"",
                 "\"quality\":false", "\"size\":\"invalid\"")) {

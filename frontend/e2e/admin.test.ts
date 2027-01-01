@@ -829,6 +829,39 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		await expect(page.locator('.settings-page')).toBeVisible();
 	});
 
+	test('image generation binds the model to an explicit destination before saving', async ({
+		page
+	}) => {
+		await goToAdminAndExpand(page, 'Image Generation');
+		await expect(page.locator('#ig-connection')).toHaveValue('');
+		await page.locator('#ig-connection').selectOption('0');
+		await expect(page.getByText(/Prompt destination/)).toContainText(
+			'https://api.openai.com/v1/images/generations'
+		);
+		await expect(page.locator('#ig-model')).toHaveValue('gpt-image-2.6-flare');
+		await page.getByText('Image generation enabled', { exact: true }).click();
+		await page.route('**/api/admin/config/image_generation', (route) =>
+			route.fulfill({ json: { version: 'saved', value: route.request().postDataJSON().value } })
+		);
+		const request = page.waitForRequest(
+			(r) => r.method() === 'PUT' && r.url().endsWith('/config/image_generation')
+		);
+		await page
+			.locator('.config-panel:has(#ig-provider)')
+			.getByRole('button', { name: 'Save changes' })
+			.click();
+		expect((await request).postDataJSON()).toMatchObject({
+			expectedVersion: 'absent',
+			value: {
+				enabled: true,
+				providerConnectionId: '0',
+				endpoint: 'https://api.openai.com',
+				modelId: 'gpt-image-2.6-flare',
+				outputFormat: 'png'
+			}
+		});
+	});
+
 	test('Image Generation checkboxes toggle without crash', async ({ page }) => {
 		await goToAdminAndExpand(page, 'Image Generation');
 		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });

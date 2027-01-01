@@ -83,6 +83,19 @@ public class GeneratedImage {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "source_metadata")
+    private String sourceMetadata;
+
+    @Column(name = "dispatch_id")
+    private String dispatchId;
+
+    String sourceMetadata() { return sourceMetadata; }
+
+    void bind(String dispatch, String metadata) {
+        dispatchId = dispatch;
+        sourceMetadata = metadata;
+    }
+
     protected GeneratedImage() {}
 
     public GeneratedImage(String tenantId, String threadId, String userId,

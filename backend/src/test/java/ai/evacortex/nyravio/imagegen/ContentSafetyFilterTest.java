@@ -100,6 +100,6 @@ class ContentSafetyFilterTest {
                 true, "openai", 100, 20,
                 safetyEnabled, blocklist, 4,
                 List.of("1024x1024"), "1024x1024",
-                "standard", "natural", 60, 30);
+                "standard", "natural", 60, 30, "", "", "", "png");
     }
 }

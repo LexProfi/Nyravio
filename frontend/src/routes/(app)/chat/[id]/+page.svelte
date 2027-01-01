@@ -67,6 +67,7 @@
 
 	let skipAnimation = $state(true);
 	let unreadCount = $state(0);
+	let composer = $state<ReturnType<typeof ChatComposer>>();
 	let prefill = $state<{ threadId: string; content: string } | null>(null);
 	let editMessageId = $state('');
 	let previousMessageCount = $state(0);
@@ -800,11 +801,17 @@
 									searchQuery={chatSearchStore.query}
 									matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
 									activeMatchIndex={chatSearchStore.currentIndex}
-									onregenerateprompt={(prompt) => handleSend(prompt)}
-									onsuggestprompt={(prompt) => {
-										setPrefill(prompt);
-										editMessageId = '';
-									}}
+									onregenerateprompt={!modelStore.canGenerate ||
+									artifactStore.isDirty ||
+									artifactStore.saving ||
+									editMessageId ||
+									chatStore.isStreaming ||
+									chatStore.partial
+										? undefined
+										: (prompt) => handleSend(prompt)}
+									onsuggestprompt={editMessageId || chatStore.isStreaming
+										? undefined
+										: (prompt) => composer?.appendImagePrompt(prompt)}
 									siblingIndex={siblings?.indexOf(message.id) ?? -1}
 									siblingCount={siblings?.includes(message.id) ? siblings.length : 0}
 									onsiblingnavigate={(dir) => handleSiblingNavigate(message.id, dir)}
@@ -888,6 +895,7 @@
 					{#key JSON.stringify([userId, data.threadId, editMessageId])}
 						<SystemReadinessBanner />
 						<ChatComposer
+							bind:this={composer}
 							sendBlocked={!modelStore.canGenerate || artifactStore.isDirty || artifactStore.saving}
 							onsend={handleSend}
 							onstop={handleStop}
