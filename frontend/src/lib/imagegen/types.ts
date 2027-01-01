@@ -50,10 +50,13 @@ export function parseImageToolResult(result: string): ImageToolResult | null {
 			if (
 				typeof img.imageId !== 'string' ||
 				!/^[A-Za-z0-9_-]{1,128}$/.test(img.imageId) ||
+				img.imageId in Object.prototype ||
 				typeof img.url !== 'string' ||
 				typeof img.mimeType !== 'string' ||
-				typeof img.width !== 'number' ||
-				typeof img.height !== 'number' ||
+				!Number.isSafeInteger(img.width) ||
+				img.width <= 0 ||
+				!Number.isSafeInteger(img.height) ||
+				img.height <= 0 ||
 				typeof img.byteSize !== 'number'
 			) {
 				return null;

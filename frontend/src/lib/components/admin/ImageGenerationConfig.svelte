@@ -386,7 +386,14 @@
 						class="form-input"
 						list="ig-options"
 						bind:value={modelId}
-						oninput={() => (suggestedDefault = false)}
+						oninput={(event) => {
+							suggestedDefault = false;
+							if (
+								!/^gpt-image-2\.[56]-/.test(event.currentTarget.value) &&
+								['max', 'xhigh'].includes(defaultQuality)
+							)
+								defaultQuality = 'auto';
+						}}
 						placeholder="Exact model ID"
 					/>
 					<datalist id="ig-options"

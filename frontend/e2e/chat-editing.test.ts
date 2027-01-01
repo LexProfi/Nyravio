@@ -1018,3 +1018,75 @@ test('partial answer context keeps verified links and a single compact summary w
 	await expect(page.locator('.details li')).toContainText('Failed');
 	expect(reads).toBe(1);
 });
+
+test('image gallery keeps decoded siblings visible and edits the selected generator prompt', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	const images = ['north', 'south', 'west'].map((imageId) => ({
+		imageId,
+		width: 1,
+		height: 1,
+		byteSize: 68,
+		mimeType: 'image/png',
+		url: '/api/images/' + imageId,
+		revisedPrompt: 'Not the generator input'
+	}));
+	const content = [
+		THREAD_MESSAGES.content[0],
+		{
+			...THREAD_MESSAGES.content[1],
+			id: 'call',
+			content: '',
+			toolCalls: JSON.stringify([
+				{ id: 'art', type: 'function', function: { name: 'generate_image', arguments: '{}' } }
+			]),
+			finishReason: 'tool_call'
+		},
+		{
+			...THREAD_MESSAGES.content[1],
+			id: 'result',
+			role: 'TOOL',
+			toolCallId: 'art',
+			content: JSON.stringify({ status: 'success', imageCount: 3, images })
+		},
+		{ ...THREAD_MESSAGES.content[1], content: 'Three prints.' }
+	].reverse();
+	await page.route('**/api/threads/t-edit/messages*', (r) =>
+		r.fulfill({ json: { ...THREAD_MESSAGES, content } })
+	);
+	const hits: string[] = [];
+	let release!: () => void;
+	const pending = new Promise<void>((resolve) => (release = resolve));
+	await page.route('**/api/images/*', async (r) => {
+		const id = r.request().url().split('/').pop()!;
+		hits.push(id);
+		if (id === 'north') await pending;
+		if (id === 'west' && hits.filter((i) => i === id).length === 1)
+			return r.fulfill({ status: 503 });
+		return r.fulfill({
+			contentType: 'image/png',
+			body: Buffer.from(
+				'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+				'base64'
+			)
+		});
+	});
+	await page.route('**/api/images/south/details', (r) =>
+		r.fulfill({ json: { image: { prompt: 'South shore', revisedPrompt: 'Provider version' } } })
+	);
+	await navigateToThread(page, 't-edit');
+	const gallery = page.locator('.image-gallery');
+	await expect(gallery.locator('img')).toHaveCount(1);
+	await expect(gallery.getByAltText('Generated image 2')).toBeVisible();
+	await gallery.getByText('Retry download').click();
+	await expect(gallery.locator('img')).toHaveCount(2);
+	release();
+	await expect(gallery.locator('img')).toHaveCount(3);
+	const second = gallery.locator('.tile').nth(1);
+	await second.hover();
+	await second.getByLabel('More actions').click();
+	await second.getByText('Edit prompt').click();
+	await expect(page.getByLabel('Message input', { exact: true })).toHaveValue('South shore');
+	expect(hits.sort()).toEqual(['north', 'south', 'west', 'west']);
+});

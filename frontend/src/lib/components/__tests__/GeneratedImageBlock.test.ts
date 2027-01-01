@@ -17,6 +17,10 @@
 import { expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, cleanup } from '@testing-library/svelte';
 import GeneratedImageBlock from '../GeneratedImageBlock.svelte';
+vi.mock('svelte/transition', () => ({
+	fade: () => ({ duration: 0 }),
+	fly: () => ({ duration: 0 })
+}));
 const remove = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/client.ts', () => ({
 	api: { delete: remove },
@@ -58,7 +62,6 @@ it('waits for decode and requires confirmation before deleting the stored image'
 		}
 	);
 	vi.stubGlobal('URL', { revokeObjectURL: vi.fn() });
-	const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
 	try {
 		const { container } = render(GeneratedImageBlock, {
 			images: [{ imageId: 'a', url: '', mimeType: 'image/png', width: 1, height: 1, byteSize: 10 }]
@@ -67,15 +70,46 @@ it('waits for decode and requires confirmation before deleting the stored image'
 		expect(container.querySelector('.image-placeholder.loading')).toBeTruthy();
 		expect(screen.queryByRole('img')).toBeNull();
 		ready();
-		const button = await screen.findByText('Delete image');
-		await fireEvent.click(button);
+		const menu = await screen.findByLabelText('More actions');
+		await fireEvent.click(menu);
+		await fireEvent.click(screen.getByText('Delete image'));
+		await fireEvent.click(screen.getByText('Cancel'));
 		expect(remove).not.toHaveBeenCalled();
-		await fireEvent.click(button);
+		await fireEvent.click(menu);
+		await fireEvent.click(screen.getByText('Delete image'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete image' }));
 		expect(remove).toHaveBeenCalledWith('/api/images/a');
-		expect(await screen.findByText(/unavailable|failed to load|could not load/i)).toBeTruthy();
+		expect(await screen.findByText(/removed/i)).toBeTruthy();
 		expect(screen.queryByRole('img')).toBeNull();
 	} finally {
-		confirm.mockRestore();
+		cleanup();
+		vi.unstubAllGlobals();
+	}
+});
+
+it('keeps decoded URLs across metadata updates and releases only removed items', async () => {
+	const revokeObjectURL = vi.fn();
+	vi.stubGlobal('URL', { revokeObjectURL });
+	try {
+		const images = ['west', 'east'].map((imageId) => ({
+			imageId,
+			url: '',
+			mimeType: 'image/png',
+			width: 100,
+			height: 100,
+			byteSize: 30
+		}));
+		const { rerender, unmount } = render(GeneratedImageBlock, { images });
+		const initial = await screen.findByAltText('Generated image 2');
+		await rerender({ images: images.map((i) => ({ ...i })) });
+		expect(screen.getByAltText('Generated image 2')).toBe(initial);
+		expect(revokeObjectURL).not.toHaveBeenCalled();
+		await rerender({ images: images.slice(1) });
+		expect(screen.getByAltText('Generated image 1')).toBe(initial);
+		expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+		unmount();
+		expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+	} finally {
 		cleanup();
 		vi.unstubAllGlobals();
 	}

@@ -49,9 +49,15 @@
 	const imageFailure = $derived(
 		/UNKNOWN:/.test(toolCall.error ?? toolCall.result ?? '')
 			? 'Image outcome unknown. Charges may apply.'
-			: /limit reached|exceeds the configured quota/i.test(toolCall.error ?? toolCall.result ?? '')
-				? 'Image limit reached.'
-				: 'Image unavailable.'
+			: /exceeds the local (download|file) limit/i.test(toolCall.error ?? toolCall.result ?? '')
+				? 'Image exceeds the local size limit. Charges may apply.'
+				: /could not be stored/i.test(toolCall.error ?? toolCall.result ?? '')
+					? 'Image could not be saved. Charges may apply.'
+					: /limit reached|exceeds the configured quota/i.test(
+								toolCall.error ?? toolCall.result ?? ''
+						  )
+						? 'Image limit reached.'
+						: 'Image unavailable.'
 	);
 </script>
 

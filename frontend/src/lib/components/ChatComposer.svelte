@@ -68,6 +68,10 @@
 	// The parent keys each instance by conversation (or workspace) and edit target.
 	const key = untrack(() => draftKey(draftContext));
 	let value = $state(untrack(() => loadDraft(key)));
+	export function appendImagePrompt(prompt: string) {
+		value = value ? value + '\n' + prompt : prompt;
+		textarea?.focus();
+	}
 	let initialized = false;
 	let disposed = false;
 
