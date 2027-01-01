@@ -462,12 +462,7 @@
 		unreadCount = 0;
 	}
 
-	async function handleSend(
-		content: string,
-		fileIds?: string[],
-		systemComponent?: string,
-		webSearchEnabled?: boolean
-	) {
+	async function handleSend(content: string, fileIds?: string[], systemComponent?: string) {
 		if (!modelStore.canGenerate) {
 			toast.error(modelStore.guidance.message);
 			return false;
@@ -479,13 +474,7 @@
 			if (pendingEditId) {
 				await chatStore.editAndResend(pendingEditId, content);
 			} else {
-				await chatStore.sendMessage(
-					content,
-					data.threadId,
-					fileIds,
-					systemComponent,
-					webSearchEnabled
-				);
+				await chatStore.sendMessage(content, data.threadId, fileIds, systemComponent);
 			}
 			if (threadId !== data.threadId || chatStore.activeThreadId !== threadId) return false;
 			prefill = null;
@@ -667,7 +656,6 @@
 		streamingContent: chatStore.streamingContent,
 		streamingThinking: chatStore.streamingThinking,
 		streamingToolCalls: chatStore.streamingToolCalls,
-		webRequested: chatStore.webRequested,
 		memoryRecalledCount: chatStore.memoryRecalledCount,
 		provenance: chatStore.provenance,
 		citations: chatStore.citations,

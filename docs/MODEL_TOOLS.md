@@ -305,7 +305,7 @@ instructions use calculated values and do not assume formula execution.
 | read_conversation | Up to five messages around a returned message ID in this execution |
 | read_artifact | Up to 4096 characters of the selected or latest active text version in the current chat, with offset and version for continuation |
 | search_knowledge | Authorized collections when the retrieval configuration allows tool use |
-| web_search | Current external information when web search and tool mode are enabled |
+| web_search | Look up current public information when [web search](WEB_SEARCH.md) and model access are enabled |
 | generate_image | Explicit raster-image requests when image generation is enabled |
 
 Use **Settings → Tools → Allow conversation search** to opt in. It is off

@@ -532,9 +532,7 @@
 		>
 			<div class="section-header-text">
 				<h3 class="section-title">Web Search</h3>
-				<p class="section-desc">
-					Configure web search providers, activation modes, and result limits
-				</p>
+				<p class="section-desc">Choose a search provider, model access, and result limits</p>
 			</div>
 			<svg
 				width="16"

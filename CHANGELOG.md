@@ -10,6 +10,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Security
 
+- [Web search](docs/WEB_SEARCH.md) now uses model-generated queries only. Switching providers clears the previous credential. Review existing references and explicitly allow model searches when upgrading from pre-search alone.
+
 - [Unavailable project memories](docs/PROJECTS.md#personal-memory) now expose one count. Confirm the group to forget it. Changes to its records or permissions require a fresh review. Upgrade clients using the previous list endpoint.
 
 - Administrative settings require an explicit revision for every save, reset and deletion. Administrators can compare conflicting edits and explicitly save against the reviewed revision. Saving a reviewed draft preserves the current voice prompt, inactive download timeout and hidden SearXNG URL. Upgrade API clients together with the server.

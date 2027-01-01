@@ -210,13 +210,22 @@ describe('WebSearchConfig', () => {
 		expect(urlInput.value).toBe('https://my.searxng');
 		vi.mocked(adminApi.writeConfig).mockResolvedValue(searxngConfig);
 		await fireEvent.input(urlInput, { target: { value: 'https://updated.invalid' } });
-		await fireEvent.input(screen.getByLabelText('Credential'), {
-			target: { value: 'env:NEW_KEY' }
-		});
+		expect(screen.queryByLabelText('Credential')).toBeNull();
 		await fireEvent.click(screen.getByText('Save changes').closest('button')!);
-		expect(vi.mocked(adminApi.writeConfig).mock.calls[0][1].value).toMatchObject({
-			selfHostedUrl: 'https://updated.invalid',
-			credential: 'env:NEW_KEY'
-		});
+		const sent = vi.mocked(adminApi.writeConfig).mock.calls[0][1].value;
+		expect(sent).toMatchObject({ selfHostedUrl: 'https://updated.invalid' });
+		expect(sent).not.toHaveProperty('credential');
+	});
+	it('clears an unsaved reference on provider changes and never enables legacy prefetch', async () => {
+		vi.mocked(adminApi.getConfig).mockResolvedValue(FULL_CONFIG);
+		render(WebSearchConfig);
+		const provider = await screen.findByLabelText('Search provider');
+		const secret = screen.getByLabelText('Credential') as HTMLInputElement;
+		await fireEvent.input(secret, { target: { value: 'env:BRAVE_TEST' } });
+		await fireEvent.change(provider, { target: { value: 'tavily' } });
+		expect(secret.value).toBe('');
+		expect(screen.queryByText('Pipeline mode')).toBeNull();
+		await fireEvent.click(screen.getByText('Save changes').closest('button')!);
+		expect(adminApi.writeConfig).not.toHaveBeenCalled();
 	});
 });

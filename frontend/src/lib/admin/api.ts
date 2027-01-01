@@ -245,6 +245,11 @@ export const adminApi = {
 		);
 	},
 
+	checkWebSearch(version: string) {
+		return api.post<{ success: boolean; message: string }>(
+			'/api/admin/web-search/check?version=' + encodeURIComponent(version)
+		);
+	},
 	getConfig<T = unknown>(key: string): Promise<AdminConfigEntry<T>> {
 		return api.get<AdminConfigEntry<T>>(`${CONFIG_BASE}/${encodeURIComponent(key)}`);
 	},

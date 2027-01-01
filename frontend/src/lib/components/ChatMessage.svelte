@@ -71,7 +71,6 @@
 		siblingIndex = -1,
 		siblingCount = 0,
 		onsiblingnavigate = undefined,
-		webRequested = false,
 		memoryRecalledCount: liveMemory = 0,
 		provenance: liveProof,
 		citations: liveCitations,
@@ -119,7 +118,6 @@
 		siblingIndex?: number;
 		siblingCount?: number;
 		onsiblingnavigate?: (direction: 'previous' | 'next') => void;
-		webRequested?: boolean;
 		memoryRecalledCount?: number;
 		provenance?: ChatMessageType['provenance'];
 		citations?: ChatMessageType['citations'];
@@ -554,7 +552,7 @@
 	{/if}
 
 	{#if isStreaming && !(phase === 'artifact' && canvasGenerating)}
-		<StatusIndicator {webRequested} {phase} {toolCalls} startedAt={phaseStartedAt} {oncancel} />
+		<StatusIndicator {phase} {toolCalls} startedAt={phaseStartedAt} {oncancel} />
 	{/if}
 	{#if !isUser}
 		{#each toolCalls as tc, index (index + ':' + tc.id)}

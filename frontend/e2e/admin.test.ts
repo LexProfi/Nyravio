@@ -775,6 +775,47 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		await expect(page.locator('.admin-notice')).toBeVisible();
 	});
 
+	test('search provider changes discard credentials and only a reviewed provider can be tested', async ({
+		page
+	}) => {
+		let checks = 0;
+		await page.route('**/api/admin/config/web_search', (route) =>
+			route.fulfill({
+				json: {
+					version: 'saved',
+					value: {
+						enabled: true,
+						provider: 'brave',
+						credential: { $secret: 'redacted' },
+						toolModeEnabled: true,
+						pipelineModeEnabled: true
+					}
+				}
+			})
+		);
+		await page.route('**/api/admin/web-search/check*', (route) => {
+			checks++;
+			expect(route.request().method()).toBe('POST');
+			expect(new URL(route.request().url()).searchParams.get('version')).toBe('saved');
+			return route.fulfill({ json: { success: true, message: 'Search returned a valid result.' } });
+		});
+		await goToAdminAndExpand(page, 'Web Search');
+		const check = page.getByRole('button', { name: 'Test saved provider' });
+		await expect(check).toBeEnabled();
+		await expect(page.getByText('Pipeline mode', { exact: true })).toHaveCount(0);
+		expect(checks).toBe(0);
+		await check.click();
+		await expect(page.getByText('Search returned a valid result.')).toBeVisible();
+		expect(checks).toBe(1);
+		await page.locator('#ws-credential').fill('env:TEST');
+		await page.locator('#ws-provider').selectOption('searxng');
+		await expect(page.locator('#ws-credential')).toHaveCount(0);
+		await expect(check).toBeDisabled();
+		await page.locator('#ws-provider').selectOption('tavily');
+		await expect(page.locator('#ws-credential')).toHaveValue('');
+		expect(checks).toBe(1);
+	});
+
 	test('Web Search checkboxes toggle without crash', async ({ page }) => {
 		await goToAdminAndExpand(page, 'Web Search');
 		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });

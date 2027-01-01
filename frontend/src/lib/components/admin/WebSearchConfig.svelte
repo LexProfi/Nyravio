@@ -44,8 +44,7 @@
 		timeoutSeconds: 10,
 		maxQueryLength: 300,
 		maxContentLength: 300,
-		toolModeEnabled: false,
-		pipelineModeEnabled: false
+		toolModeEnabled: false
 	};
 
 	let loading = $state(true);
@@ -56,12 +55,18 @@
 	let provider = $state(DEFAULTS.provider!);
 	let resultCount = $state(String(DEFAULTS.resultCount));
 	let credential = $state('');
+	let storedProvider = $state('');
+	let hasCredential = $state(false);
+	let reset = $state(false);
+	const needsCredential = $derived(
+		provider !== 'searxng' && (reset || !hasCredential || storedProvider !== provider)
+	);
+
 	let selfHostedUrl = $state('');
 	let timeoutSeconds = $state(String(DEFAULTS.timeoutSeconds));
 	let maxQueryLength = $state(String(DEFAULTS.maxQueryLength));
 	let maxContentLength = $state(String(DEFAULTS.maxContentLength));
 	let toolModeEnabled = $state(DEFAULTS.toolModeEnabled!);
-	let pipelineModeEnabled = $state(DEFAULTS.pipelineModeEnabled!);
 
 	let serverSnapshot = $state('');
 
@@ -75,8 +80,7 @@
 			timeoutSeconds,
 			maxQueryLength,
 			maxContentLength,
-			toolModeEnabled,
-			pipelineModeEnabled
+			toolModeEnabled
 		})
 	);
 
@@ -112,12 +116,16 @@
 		resultCount = String(cfg.resultCount ?? DEFAULTS.resultCount);
 		// Stored credentials are redacted. Only an explicit replacement belongs in a write.
 		credential = '';
+		reset = !updateSnapshot;
+		if (updateSnapshot) {
+			storedProvider = provider;
+			hasCredential = !!cfg.credential;
+		}
 		selfHostedUrl = cfg.selfHostedUrl ?? '';
 		timeoutSeconds = String(cfg.timeoutSeconds ?? DEFAULTS.timeoutSeconds);
 		maxQueryLength = String(cfg.maxQueryLength ?? DEFAULTS.maxQueryLength);
 		maxContentLength = String(cfg.maxContentLength ?? DEFAULTS.maxContentLength);
 		toolModeEnabled = cfg.toolModeEnabled ?? DEFAULTS.toolModeEnabled!;
-		pipelineModeEnabled = cfg.pipelineModeEnabled ?? DEFAULTS.pipelineModeEnabled!;
 		if (updateSnapshot) {
 			serverSnapshot = JSON.stringify({
 				enabled,
@@ -128,9 +136,23 @@
 				timeoutSeconds,
 				maxQueryLength,
 				maxContentLength,
-				toolModeEnabled,
-				pipelineModeEnabled
+				toolModeEnabled
 			});
+		}
+	}
+
+	let checking = $state(false);
+	async function checkProvider() {
+		if (checking || isDirty || saving) return;
+		checking = true;
+		try {
+			const result = await adminApi.checkWebSearch(version);
+			if (result.success) toast.success(result.message);
+			else toast.error(result.message);
+		} catch {
+			toast.error('Search could not be verified.');
+		} finally {
+			checking = false;
 		}
 	}
 
@@ -143,18 +165,21 @@
 		saving = true;
 		try {
 			const credTrimmed = credential.trim();
+			if (enabled && toolModeEnabled && needsCredential && !credTrimmed)
+				throw new Error('Enter a new credential reference for this provider.');
+			if (enabled && toolModeEnabled && showSelfHostedUrl && !selfHostedUrl.trim())
+				throw new Error('Enter the SearXNG base URL.');
 
 			const value: WebSearchConfig = {
 				enabled,
 				provider: provider.trim() || DEFAULTS.provider,
 				resultCount: integer(resultCount, 1, 20),
-				...(credTrimmed && { credential: credTrimmed }),
+				...(!showSelfHostedUrl && (credTrimmed || reset) && { credential: credTrimmed }),
 				...(showSelfHostedUrl && { selfHostedUrl: selfHostedUrl.trim() }),
 				timeoutSeconds: integer(timeoutSeconds, 1, 60),
 				maxQueryLength: integer(maxQueryLength, 1, 1000),
 				maxContentLength: integer(maxContentLength, 1, 5000),
-				toolModeEnabled,
-				pipelineModeEnabled
+				toolModeEnabled
 			};
 
 			const entry = await adminApi.writeConfig<WebSearchConfig>(CONFIG_KEY, {
@@ -188,7 +213,7 @@
 			saveReviewed={handleSave}
 			{version}
 		/>
-		<div inert={saving} class="config-form">
+		<div inert={saving || checking} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">General</h4>
 
@@ -208,35 +233,53 @@
 						id="ws-provider"
 						class="form-input"
 						bind:value={provider}
+						onchange={() => {
+							credential = '';
+						}}
 						aria-describedby="ws-provider-hint"
 					>
 						{#each PROVIDERS as p (p)}
-							<option value={p}>{p}</option>
+							<option value={p}
+								>{p === 'google_cse'
+									? 'Google CSE (Legacy)'
+									: p === 'searxng'
+										? 'SearXNG'
+										: p === 'brave'
+											? 'Brave Search'
+											: 'Tavily'}</option
+							>
 						{/each}
 					</select>
 					<p class="form-hint" id="ws-provider-hint">
-						Search provider backend. Must match a supported adapter (tavily, searxng, brave,
-						google_cse).
+						{provider === 'google_cse'
+							? 'Legacy service. Google set January 1, 2027 as the transition deadline. Choose another provider for new installations.'
+							: 'Changing the provider clears its previous credential.'}
 					</p>
 				</div>
-
-				<div class="form-row">
-					<label class="form-label" for="ws-credential">Credential</label>
-					<input
-						id="ws-credential"
-						class="form-input"
-						type="password"
-						autocomplete="off"
-						placeholder="env:TAVILY_KEY"
-						bind:value={credential}
-						aria-describedby="ws-credential-hint"
-					/>
-					<p class="form-hint" id="ws-credential-hint">
-						Secret reference for the search provider API key (e.g. env:TAVILY_KEY, env:BRAVE_KEY, or
-						key:cx for Google CSE). Leave blank to keep the saved credential.
-					</p>
-				</div>
-
+				{#if !showSelfHostedUrl}<div class="form-row">
+						<label class="form-label" for="ws-credential">Credential</label>
+						<input
+							id="ws-credential"
+							class="form-input"
+							type="password"
+							autocomplete="off"
+							placeholder={provider === 'brave'
+								? 'env:BRAVE_KEY'
+								: provider === 'google_cse'
+									? 'env:GOOGLE_SEARCH'
+									: 'env:TAVILY_KEY'}
+							bind:value={credential}
+							aria-describedby="ws-credential-hint"
+						/>
+						<p class="form-hint" id="ws-credential-hint">
+							Use a configured secret reference. {provider === 'google_cse'
+								? 'The secret must resolve to key:cx.'
+								: ''}
+							{needsCredential
+								? 'A new reference is required to enable search.'
+								: 'Leave blank to retain the saved reference.'}
+						</p>
+					</div>{/if}
 				{#if showSelfHostedUrl}
 					<div class="form-row">
 						<label class="form-label" for="ws-self-hosted-url">SearXNG instance URL</label>
@@ -249,37 +292,23 @@
 							aria-describedby="ws-self-hosted-url-hint"
 						/>
 						<p class="form-hint" id="ws-self-hosted-url-hint">
-							Base URL of the self-hosted SearXNG instance.
+							Base URL without /search. Enable JSON in SearXNG. Private addresses require operator
+							opt-in.
 						</p>
 					</div>
 				{/if}
 			</div>
 
 			<div class="form-section">
-				<h4 class="form-section-title">Activation modes</h4>
-
-				<div class="form-row form-row-toggle">
-					<label class="toggle-label">
-						<input
-							type="checkbox"
-							bind:checked={pipelineModeEnabled}
-							aria-describedby="ws-pipeline-hint"
-						/>
-						<span class="toggle-text">Pipeline mode</span>
-					</label>
-					<p class="form-hint" id="ws-pipeline-hint">
-						Auto-fetch web results based on the user's message. Requires per-message toggle in the
-						chat composer.
-					</p>
-				</div>
-
+				<h4 class="form-section-title">Model access</h4>
 				<div class="form-row form-row-toggle">
 					<label class="toggle-label">
 						<input type="checkbox" bind:checked={toolModeEnabled} aria-describedby="ws-tool-hint" />
-						<span class="toggle-text">Tool mode</span>
+						<span class="toggle-text">Allow model searches</span>
 					</label>
 					<p class="form-hint" id="ws-tool-hint">
-						Let the LLM invoke a web_search tool autonomously to look up information as needed.
+						Models with tool support can send focused queries to this provider. Each search may
+						incur charges. Messages are never forwarded automatically.
 					</p>
 				</div>
 			</div>
@@ -300,7 +329,9 @@
 							aria-describedby="ws-result-count-hint"
 						/>
 						<p class="form-hint" id="ws-result-count-hint">
-							Number of search results returned per query.
+							Maximum usable results per query. {provider === 'google_cse'
+								? 'Google returns at most 10.'
+								: ''}
 						</p>
 					</div>
 
@@ -334,7 +365,9 @@
 							aria-describedby="ws-max-query-hint"
 						/>
 						<p class="form-hint" id="ws-max-query-hint">
-							Truncate search queries exceeding this character limit.
+							Longer queries are shortened. {provider === 'brave'
+								? 'Brave also limits queries to 600 characters and 75 words.'
+								: ''}
 						</p>
 					</div>
 
@@ -356,6 +389,17 @@
 				</div>
 			</div>
 
+			{#if enabled && toolModeEnabled}
+				<div class="form-row">
+					<Button
+						variant="secondary"
+						size="sm"
+						onclick={checkProvider}
+						disabled={isDirty || saving || checking}>Test saved provider</Button
+					>
+					<p class="form-hint">Sends “weather” once to the saved provider. Charges may apply.</p>
+				</div>
+			{/if}
 			<div class="form-actions">
 				<Button variant="ghost" size="sm" onclick={resetToDefaults} disabled={saving}>
 					Reset to defaults
