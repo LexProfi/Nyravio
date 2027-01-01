@@ -291,6 +291,11 @@ public class AdminConfigService {
         JsonNode sanitizedIncoming = resolveSecretSentinels(configKey, incomingValue, existingValue);
         JsonNode merged = deepMerge(existingValue, sanitizedIncoming);
 
+        if ("image_generation".equals(configKey)
+                && !ai.evacortex.nyravio.imagegen.ImageGenerationConfig.validSettings(merged)) {
+            throw new ConfigValidationException("Review the image connection, model and output options.");
+        }
+
         if ("web_search".equals(configKey) && merged instanceof ObjectNode search) {
             String previous = existingValue == null ? "tavily" : existingValue.path("provider").asString("tavily");
             String provider = search.path("provider").asString("tavily");

@@ -198,6 +198,14 @@ public final class ResponseProvenance {
                 outcome = "empty";
             }
         }
+        if (result instanceof ToolCallResult.Success success && "generate_image".equals(result.toolName())
+                && success.content() != null && success.content().startsWith("{")) {
+            try {
+                if ("partial".equals(JSON.readTree(success.content()).path("status").asString(""))) outcome = "partial";
+            } catch (RuntimeException invalidResult) {
+                outcome = "unknown";
+            }
+        }
         if ("completed".equals(outcome) && ("remember".equals(result.toolName()) || "forget".equals(result.toolName()))) {
             String content = result instanceof ToolCallResult.Success success ? success.content()
                     : result instanceof ToolCallResult.SideEffectAck ack ? ack.content() : null;
@@ -287,6 +295,25 @@ public final class ResponseProvenance {
 
     synchronized void cite(String chunk) {
         documents.computeIfPresent(chunk, (k, d) -> new Document(k, d.version(), d.length(), d.rounds(), true));
+    }
+
+    private ai.evacortex.nyravio.imagegen.ImageGenerationConfig imagePolicy;
+
+    public synchronized boolean bindImagePolicy(ai.evacortex.nyravio.imagegen.ImageGenerationConfig policy) {
+        if (imagePolicy == null) imagePolicy = policy;
+        return policy.equals(imagePolicy);
+    }
+
+    public synchronized ai.evacortex.nyravio.imagegen.ImageGenerationConfig imagePolicy() {
+        return imagePolicy;
+    }
+
+    public synchronized String imageSources() {
+        var proof = snapshot();
+        if (proof == null || proof.references().dependencies().isEmpty()) return null;
+        var metadata = JSON.writeValueAsString(Map.of("privateReferences", proof.references()));
+        if (metadata.length() > 65536) throw new IllegalStateException("Image dependency limit exceeded");
+        return metadata;
     }
 
     synchronized Snapshot snapshot() {

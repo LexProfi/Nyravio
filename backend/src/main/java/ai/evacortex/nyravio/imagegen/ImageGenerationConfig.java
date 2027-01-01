@@ -37,7 +37,8 @@ public record ImageGenerationConfig(
         String defaultQuality,
         String defaultStyle,
         int callTimeoutSeconds,
-        int downloadTimeoutSeconds
+        int downloadTimeoutSeconds,
+        String providerConnectionId, String endpoint, String modelId, String outputFormat
 ) {
 
     private static final Logger log =
@@ -52,13 +53,13 @@ public record ImageGenerationConfig(
     static final boolean DEFAULT_SAFETY_ENABLED = true;
     static final int DEFAULT_MAX_IMAGES_PER_REQUEST = 4;
     static final String DEFAULT_SIZE = "1024x1024";
-    static final String DEFAULT_QUALITY = "standard";
-    static final String DEFAULT_STYLE = "natural";
+    static final String DEFAULT_QUALITY = "auto";
+    static final String DEFAULT_STYLE = "";
     static final int DEFAULT_CALL_TIMEOUT_SECONDS = 60;
     static final int DEFAULT_DOWNLOAD_TIMEOUT_SECONDS = 30;
 
     static final List<String> DEFAULT_ALLOWED_SIZES = List.of(
-            "1024x1024", "1024x1792", "1792x1024");
+            "1024x1024", "1024x1536", "1536x1024");
 
     static final List<String> DEFAULT_SAFETY_BLOCKLIST = List.of();
 
@@ -76,6 +77,15 @@ public record ImageGenerationConfig(
     static final String FIELD_CALL_TIMEOUT_SECONDS = "callTimeoutSeconds";
     static final String FIELD_DOWNLOAD_TIMEOUT_SECONDS = "downloadTimeoutSeconds";
 
+    List<String> qualities() { return OpenAiImageAdapter.qualities(modelId); }
+
+    boolean valid() {
+        return !modelId.isBlank() && !providerConnectionId.isBlank() && !endpoint.isBlank()
+                && DEFAULT_ALLOWED_SIZES.containsAll(allowedSizes) && allowedSizes.contains(defaultSize)
+                && qualities().contains(defaultQuality) && List.of("png", "jpeg").contains(outputFormat)
+                && maxImagesPerRequest >= 1 && maxImagesPerRequest <= 10 && callTimeoutSeconds <= 300;
+    }
+
     static ImageGenerationConfig resolve(AdminConfigService adminConfigService,
                                          ObjectMapper objectMapper) {
         try {
@@ -84,31 +94,61 @@ public record ImageGenerationConfig(
                 return defaults();
             }
             JsonNode config = configOpt.get();
-            return new ImageGenerationConfig(
-                    booleanOr(config, FIELD_ENABLED, DEFAULT_ENABLED),
-                    textOr(config, FIELD_DEFAULT_PROVIDER, DEFAULT_PROVIDER),
-                    intOrNonNeg(config, FIELD_DAILY_QUOTA, DEFAULT_DAILY_QUOTA),
-                    intOrNonNeg(config, FIELD_HOURLY_LIMIT, DEFAULT_HOURLY_LIMIT),
-                    booleanOr(config, FIELD_SAFETY_ENABLED,
-                            DEFAULT_SAFETY_ENABLED),
-                    stringListOr(config, FIELD_SAFETY_BLOCKLIST,
-                            DEFAULT_SAFETY_BLOCKLIST),
-                    intOr(config, FIELD_MAX_IMAGES_PER_REQUEST,
-                            DEFAULT_MAX_IMAGES_PER_REQUEST),
-                    stringListOr(config, FIELD_ALLOWED_SIZES,
-                            DEFAULT_ALLOWED_SIZES),
-                    textOr(config, FIELD_DEFAULT_SIZE, DEFAULT_SIZE),
-                    textOr(config, FIELD_DEFAULT_QUALITY, DEFAULT_QUALITY),
-                    textOr(config, FIELD_DEFAULT_STYLE, DEFAULT_STYLE),
-                    intOr(config, FIELD_CALL_TIMEOUT_SECONDS,
-                            DEFAULT_CALL_TIMEOUT_SECONDS),
-                    intOr(config, FIELD_DOWNLOAD_TIMEOUT_SECONDS,
-                            DEFAULT_DOWNLOAD_TIMEOUT_SECONDS));
+            return parse(config);
         } catch (Exception e) {
             log.warn("Failed to resolve image generation config, "
                     + "using defaults: {}", e.getMessage());
             return defaults();
         }
+    }
+
+    private static ImageGenerationConfig parse(JsonNode config) {
+        return new ImageGenerationConfig(
+                booleanOr(config, FIELD_ENABLED, DEFAULT_ENABLED),
+                textOr(config, FIELD_DEFAULT_PROVIDER, DEFAULT_PROVIDER),
+                intOrNonNeg(config, FIELD_DAILY_QUOTA, DEFAULT_DAILY_QUOTA),
+                intOrNonNeg(config, FIELD_HOURLY_LIMIT, DEFAULT_HOURLY_LIMIT),
+                booleanOr(config, FIELD_SAFETY_ENABLED,
+                        DEFAULT_SAFETY_ENABLED),
+                stringListOr(config, FIELD_SAFETY_BLOCKLIST,
+                        DEFAULT_SAFETY_BLOCKLIST),
+                intOr(config, FIELD_MAX_IMAGES_PER_REQUEST,
+                        DEFAULT_MAX_IMAGES_PER_REQUEST),
+                stringListOr(config, FIELD_ALLOWED_SIZES,
+                        DEFAULT_ALLOWED_SIZES),
+                textOr(config, FIELD_DEFAULT_SIZE, DEFAULT_SIZE),
+                textOr(config, FIELD_DEFAULT_QUALITY, DEFAULT_QUALITY),
+                textOr(config, FIELD_DEFAULT_STYLE, DEFAULT_STYLE),
+                intOr(config, FIELD_CALL_TIMEOUT_SECONDS,
+                        DEFAULT_CALL_TIMEOUT_SECONDS),
+                intOr(config, FIELD_DOWNLOAD_TIMEOUT_SECONDS,
+                        DEFAULT_DOWNLOAD_TIMEOUT_SECONDS),
+                textOr(config, "providerConnectionId", ""), textOr(config, "endpoint", ""),
+                textOr(config, "modelId", ""), textOr(config, "outputFormat", "png"));
+    }
+
+    public static boolean validSettings(JsonNode node) {
+        var policy = parse(node);
+        if (!policy.endpoint().isEmpty()) {
+            try {
+                var uri = java.net.URI.create(policy.endpoint());
+                if (uri.getHost() == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null
+                        || uri.getFragment() != null || !List.of("https", "http").contains(uri.getScheme())) return false;
+            } catch (IllegalArgumentException malformed) {
+                return false;
+            }
+        }
+        if (!policy.enabled()) return true;
+        if (!policy.valid() || !"openai".equals(policy.defaultProvider())
+                || !policy.providerConnectionId().matches("[0-9]+")
+                || !OpenAiImageAdapter.validModel(policy.endpoint(), policy.modelId())) return false;
+        if (node.has("allowedSizes")) {
+            if (!node.get("allowedSizes").isArray()) return false;
+            for (var size : node.get("allowedSizes")) {
+                if (!size.isString() || !DEFAULT_ALLOWED_SIZES.contains(size.asString())) return false;
+            }
+        }
+        return true;
     }
 
     public static ImageGenerationConfig defaults() {
@@ -125,7 +165,7 @@ public record ImageGenerationConfig(
                 DEFAULT_QUALITY,
                 DEFAULT_STYLE,
                 DEFAULT_CALL_TIMEOUT_SECONDS,
-                DEFAULT_DOWNLOAD_TIMEOUT_SECONDS);
+                DEFAULT_DOWNLOAD_TIMEOUT_SECONDS, "", "", "", "png");
     }
 
     private static boolean booleanOr(JsonNode node, String field,

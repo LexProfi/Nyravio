@@ -17,5 +17,9 @@ package ai.evacortex.nyravio.imagegen;
 import java.util.List;
 
 public record ImageGenerationServiceResult(
-        List<ImageGenerationResultEntry> entries
-) {}
+        List<ImageGenerationResultEntry> entries, boolean partial
+) {
+    public ImageGenerationServiceResult(List<ImageGenerationResultEntry> entries) {
+        this(entries, false);
+    }
+}

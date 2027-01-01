@@ -27,6 +27,12 @@ public class ImageGenerationException extends NyravioException {
         super(message, cause);
     }
 
+    static final class Refused extends ImageGenerationException {
+        Refused(String message) { super(message); }
+    }
+
+    boolean rejected() { return this instanceof Refused; }
+
     @Override
     public HttpStatus httpStatus() {
         return HttpStatus.UNPROCESSABLE_CONTENT;

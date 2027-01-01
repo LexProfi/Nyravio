@@ -21,9 +21,9 @@ public record ImageGenerationRequest(
         String style,
         int count,
         String modelId,
-        int callTimeoutSeconds
+        int callTimeoutSeconds, String format, ai.evacortex.nyravio.llm.ExecutionControl control
 ) {
     public ImageGenerationRequest(String prompt, String size, String quality, String style, int count, String modelId) {
-        this(prompt, size, quality, style, count, modelId, ImageGenerationConfig.DEFAULT_CALL_TIMEOUT_SECONDS);
+        this(prompt, size, quality, style, count, modelId, ImageGenerationConfig.DEFAULT_CALL_TIMEOUT_SECONDS, "png", null);
     }
 }

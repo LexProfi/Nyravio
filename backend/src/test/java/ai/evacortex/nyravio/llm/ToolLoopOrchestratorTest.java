@@ -977,6 +977,23 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void unknownImageOutcomeStopsWithoutRetryOrMisleadingLimitMessage() {
+        ToolDispatcher uncertain = (call, ctx) -> CompletableFuture.completedFuture(
+                new ToolCallResult.Failure("c1", "generate_image", "UNKNOWN: image outcome"));
+        var orchestrator = new ToolLoopOrchestrator(uncertain,
+                new ToolExecutionProperties(4, 4, 5, ToolExecutionProperties.DEFAULT_WALL_CLOCK_TIMEOUT));
+        var calls = new AtomicInteger();
+        var events = orchestrator.execute(minimalRequest(), null, null, minimalContext(), (req, rt, adp) -> {
+            calls.incrementAndGet();
+            return Flux.just(new StreamEvent.ValidatedToolsEvent(Set.of("generate_image")),
+                    new StreamEvent.ToolCallDelta(0, "c1", "generate_image", "{}"),
+                    new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        }).collectList().block(EXTENDED_BLOCK_TIMEOUT);
+        assertThat(events).anyMatch(e -> e instanceof StreamEvent.FinishEvent end && end.reason() == FinishReason.STOP);
+        assertThat(calls.get()).isOne();
+    }
+
+    @Test
     void perCallTimeoutProducesFailureResult() {
         ToolDispatcher neverCompletes = (call, ctx) ->
                 new CompletableFuture<>();

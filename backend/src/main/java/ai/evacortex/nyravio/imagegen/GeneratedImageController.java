@@ -57,14 +57,14 @@ public class GeneratedImageController {
         String contentType = content.get().mimeType();
         if (contentType == null
                 || !ALLOWED_CONTENT_TYPES.contains(contentType)) {
-            contentType = "image/png";
+            return ResponseEntity.notFound().build();
         }
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType(contentType));
         headers.setContentLength(data.length);
         headers.set("X-Content-Type-Options", "nosniff");
-        headers.set("Cache-Control", "private, max-age=3600");
+        headers.set("Cache-Control", "private, no-store");
 
         return new ResponseEntity<>(data, headers, HttpStatus.OK);
     }

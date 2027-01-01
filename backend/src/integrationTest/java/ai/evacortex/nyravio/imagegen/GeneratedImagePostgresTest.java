@@ -66,7 +66,7 @@ class GeneratedImagePostgresTest extends PostgresIntegrationTestBase {
         thread = threads.save(new ChatThread(tenant, user, "Images", null, null, null)).getId();
         storage.write(path, bytes);
         var entity = new GeneratedImage(tenant, thread, user, path, "Sunrise", "provider");
-        entity.setMimeType("text/html");
+        entity.setMimeType("image/png");
         image = images.save(entity).getId();
     }
 
@@ -108,7 +108,7 @@ class GeneratedImagePostgresTest extends PostgresIntegrationTestBase {
         assertThat(result.getHeaders().getContentType()).isEqualTo(MediaType.IMAGE_PNG);
         assertThat(result.getHeaders().getContentLength()).isEqualTo(bytes.length);
         assertThat(result.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
-        assertThat(result.getHeaders().getCacheControl()).isEqualTo("private, max-age=3600");
+        assertThat(result.getHeaders().getCacheControl()).isEqualTo("private, no-store");
         var page = controller.listByThread(thread, -1, 0, owner).getBody();
         assertThat(page.totalCount()).isOne();
         assertThat(page.images()).extracting(GeneratedImageDto::id).containsExactly(image);
@@ -142,5 +142,94 @@ class GeneratedImagePostgresTest extends PostgresIntegrationTestBase {
         assertThat(images.existsById(image)).isFalse();
         assertThat(storage.exists(path)).isFalse();
         assertThat(controller.deleteImage(image, owner).getStatusCode().value()).isEqualTo(404);
+    }
+
+    @Autowired ImageRateLimiter quota;
+    @Autowired ImageStorage persistence;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    private ImageGenerationConfig policy(int tenantLimit, int userLimit) {
+        return new ImageGenerationConfig(true, "openai", tenantLimit, userLimit, true, java.util.List.of(), 4,
+                java.util.List.of("1024x1024"), "1024x1024", "medium", "", 60, 30, "1", "https://example.org", "local", "png");
+    }
+
+    @Test void concurrentReservationsHaveOneWinnerAndDeletionDoesNotRefund() {
+        var config = policy(1,1);
+        long winners = java.util.stream.IntStream.range(0,6).parallel().filter(i -> {
+            try {
+                quota.reserve(tenant, user, 1, config);
+                return true;
+            } catch (ai.evacortex.nyravio.error.RateLimitException denied) {
+                return false;
+            }
+        }).count();
+        assertThat(winners).isOne();
+        controller.deleteImage(image, request(tenant,user));
+        assertThatThrownBy(() -> quota.reserve(tenant, user, 1, config))
+                .isInstanceOf(ai.evacortex.nyravio.error.RateLimitException.class);
+        assertThatThrownBy(() -> quota.reserve(tenant, "another", 1, config))
+                .isInstanceOf(ai.evacortex.nyravio.error.RateLimitException.class);
+    }
+
+    @Test void refusalReleasesAndPartialDeliveryChargesOnlyActualCount() {
+        var config = policy(0,2);
+        quota.released(tenant, quota.reserve(tenant,user,2,config));
+        var id = quota.reserve(tenant,user,2,config);
+        var result = new ImageGenerationResult(java.util.List.of(new GeneratedImageData(bytes,"image/png",1,1,null)),0L,null,null);
+        quota.received(tenant,id,result);
+        assertThat(jdbc.queryForObject("select state from image_dispatch where id=?",String.class,id)).isEqualTo("PARTIAL");
+        quota.reserve(tenant,user,1,config);
+        assertThatThrownBy(() -> quota.reserve(tenant,user,1,config))
+                .isInstanceOf(ai.evacortex.nyravio.error.RateLimitException.class);
+        quota.reserve(tenant,"other",2,config);
+        jdbc.update("update image_dispatch set dispatched_at=current_timestamp - interval '61 minutes' where tenant_id=?",tenant);
+        quota.reserve(tenant,user,2,config);
+    }
+
+    @Test void unknownMimeIsNeverServedAsPngAndCascadesAreCleaned() {
+        var entity = images.findById(image).orElseThrow();
+        entity.setMimeType("text/html");
+        images.saveAndFlush(entity);
+        assertThat(controller.getImage(image,request(tenant,user)).getStatusCode().value()).isEqualTo(404);
+        threads.deleteById(thread);
+        persistence.clean();
+        persistence.clean();
+        assertThat(storage.exists(path)).isFalse();
+    }
+
+    @Autowired ImageAccess access;
+
+    @Test void failedWritesAndMetadataRollbackHaveRetryableCleanup() {
+        var request = new ImageGenerationServiceRequest("test", null, null, null, 2, tenant, user, thread,
+                null, policy(0,0), null, null);
+        var item = new GeneratedImageData(bytes,"image/png",1,1,null);
+        var result = new ImageGenerationResult(java.util.List.of(item,item));
+        for (int failAt : new int[]{1,2,3}) {
+            var files = org.mockito.Mockito.mock(FileStorageService.class);
+            var written = new java.util.HashSet<String>();
+            org.mockito.Mockito.when(files.write(org.mockito.ArgumentMatchers.anyString(),
+                    org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
+                written.add(call.getArgument(0));
+                if (written.size() == failAt) throw new IllegalStateException();
+                return null;
+            });
+            org.mockito.Mockito.when(files.exists(org.mockito.ArgumentMatchers.anyString()))
+                    .thenAnswer(call -> written.contains((String) call.getArgument(0)));
+            var store = new ImageStorage(images,jdbc,files,transactions,access);
+            long before = images.count();
+            // Oversized dispatch identifier forces a database failure after both writes.
+            assertThatThrownBy(() -> store.save(request,result,"x".repeat(37),"1024x1024","auto"))
+                    .isInstanceOf(ImageGenerationException.class);
+            assertThat(images.count()).isEqualTo(before);
+            assertThat(written).hasSize(Math.min(2,failAt));
+            for (var staged : written) {
+                assertThat(jdbc.update("update image_cleanup set due_at=current_timestamp where path=?",staged)).isOne();
+            }
+            org.mockito.Mockito.when(files.delete(org.mockito.ArgumentMatchers.anyString()))
+                    .thenAnswer(call -> written.remove((String) call.getArgument(0)));
+            store.clean();
+            store.clean();
+            assertThat(written).isEmpty();
+        }
     }
 }

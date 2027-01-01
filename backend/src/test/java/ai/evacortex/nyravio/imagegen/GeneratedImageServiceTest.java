@@ -31,8 +31,9 @@ import org.springframework.data.domain.PageRequest;
 class GeneratedImageServiceTest {
     private final GeneratedImageRepository images = mock(GeneratedImageRepository.class);
     private final FileStorageService storage = mock(FileStorageService.class);
-    private final ThreadService threads = mock(ThreadService.class);
-    private final GeneratedImageService service = new GeneratedImageService(images, storage, threads);
+    private final ImageAccess access = mock(ImageAccess.class);
+    private final ImageStorage cleanup = mock(ImageStorage.class);
+    private final GeneratedImageService service = new GeneratedImageService(images, storage, access, cleanup);
     private final GeneratedImage image = new GeneratedImage("tenant", "thread", "owner", "path", "prompt", "provider");
 
     @Test
@@ -53,13 +54,13 @@ class GeneratedImageServiceTest {
     }
 
     @Test
-    void storageFailureAfterMetadataRemovalDoesNotReportTheImageAsPresent() {
+    void cleanupIsRequestedOnlyAfterMetadataRemoval() {
         when(images.findByIdAndTenantId(image.getId(), "tenant")).thenReturn(Optional.of(image));
-        when(storage.delete("path")).thenThrow(new FileStorageException("unavailable", null));
+
         assertThat(service.delete(image.getId(), "tenant", "owner")).isEqualTo(GeneratedImageService.Deletion.DELETED);
-        var order = Mockito.inOrder(images, storage);
+        var order = Mockito.inOrder(images, cleanup);
         order.verify(images).delete(image);
-        order.verify(storage).delete("path");
+        order.verify(cleanup).remove("path");
     }
 
     @Test
@@ -68,8 +69,8 @@ class GeneratedImageServiceTest {
         when(images.findAllByTenantIdAndThreadIdAndUserIdOrderByCreatedAtDesc("tenant", "thread", "owner", page))
                 .thenReturn(Page.empty());
         assertThat(service.listByThread("thread", "tenant", "owner", -1, 200).images()).isEmpty();
-        var order = Mockito.inOrder(threads, images);
-        order.verify(threads).getThread("thread", "tenant", "owner");
+        var order = Mockito.inOrder(access, images);
+        order.verify(access).require("thread", "tenant", "owner", java.util.List.of());
         order.verify(images).findAllByTenantIdAndThreadIdAndUserIdOrderByCreatedAtDesc(
                 "tenant", "thread", "owner", page);
     }
