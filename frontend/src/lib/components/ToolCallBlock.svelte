@@ -46,18 +46,31 @@
 			? parseImageToolResult(toolCall.result)
 			: null
 	);
+	const imageFailure = $derived(
+		/UNKNOWN:/.test(toolCall.error ?? toolCall.result ?? '')
+			? 'Image outcome unknown. Charges may apply.'
+			: /limit reached|exceeds the configured quota/i.test(toolCall.error ?? toolCall.result ?? '')
+				? 'Image limit reached.'
+				: 'Image unavailable.'
+	);
 </script>
 
 {#if toolCall.status === 'awaiting_approval'}
 	{#if approval && onapprove && onreject && oncancelall}
 		<ToolApprovalPanel {queueSize} {approval} {onapprove} {onreject} {oncancelall} />
 	{:else}<small>Awaiting approval…</small>{/if}
-{:else if imageResult}
+{:else if toolCall.name === GENERATE_IMAGE_TOOL && (imageResult || toolCall.status === 'pending' || toolCall.status === 'running')}
+	{#if imageResult?.status === 'partial'}<small
+			>Partial result · {imageResult.imageCount}
+			{imageResult.imageCount === 1 ? 'image' : 'images'} returned.</small
+		>{/if}
 	<GeneratedImageBlock
-		images={imageResult.images}
+		images={imageResult?.images ?? []}
 		onregenerate={onregenerateprompt}
 		oneditregenerate={oneditregenerateprompt}
 	/>
+{:else if toolCall.name === GENERATE_IMAGE_TOOL}
+	<small class="failure" role="alert">{imageFailure}</small>
 {:else if toolCall.status === 'failed' || outcome?.failure}
 	<small class="failure" role="alert"
 		>{outcome?.failure ?? 'An action could not be completed.'}</small

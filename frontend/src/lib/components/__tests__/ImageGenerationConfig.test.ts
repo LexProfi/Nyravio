@@ -20,6 +20,7 @@ import { HttpError } from '#lib/api/types.ts';
 
 vi.mock('#lib/admin/api.ts', () => ({
 	adminApi: {
+		listLlmProviders: vi.fn(async () => []),
 		getConfig: vi.fn(),
 		writeConfig: vi.fn()
 	}
@@ -148,7 +149,7 @@ describe('ImageGenerationConfig', () => {
 					maxImagesPerRequest: 4,
 					defaultSize: '1024x1024',
 					defaultQuality: 'standard',
-					defaultStyle: 'natural',
+					outputFormat: 'png',
 					callTimeoutSeconds: 60
 				})
 			});

@@ -14,8 +14,8 @@
  -->
 <script lang="ts">
 	import { modalFocus } from '#lib/components/modal-focus.ts';
-	import { onDestroy } from 'svelte';
-	import { fetchImageUrl } from '#lib/api/client.ts';
+	import GenerationMask from './GenerationMask.svelte';
+	import { api, fetchImageUrl } from '#lib/api/client.ts';
 	import type { GeneratedImageInfo } from '#lib/imagegen/types.ts';
 
 	let {
@@ -54,36 +54,34 @@
 		const urls: Record<string, string> = {};
 		let cancelled = false;
 
+		blobUrls = {};
+		loadErrors = new Set();
+		lightboxIndex = null;
 		for (const img of currentImages) {
 			fetchImageUrl(img.imageId)
-				.then((blobUrl) => {
+				.then(async (blobUrl) => {
 					if (cancelled) {
 						URL.revokeObjectURL(blobUrl);
 						return;
 					}
 					urls[img.imageId] = blobUrl;
-					blobUrls = { ...urls };
+					const preview = new Image();
+					preview.src = blobUrl;
+					if (preview.decode) await preview.decode();
+					if (!cancelled) blobUrls = { ...blobUrls, [img.imageId]: blobUrl };
 				})
 				.catch(() => {
-					if (!cancelled) {
-						loadErrors = new Set([...loadErrors, img.imageId]);
-					}
+					if (!cancelled) loadErrors = new Set([...loadErrors, img.imageId]);
 				});
 		}
-
 		return () => {
 			cancelled = true;
-			for (const url of Object.values(urls)) {
-				URL.revokeObjectURL(url);
-			}
+			for (const url of Object.values(urls)) URL.revokeObjectURL(url);
 		};
 	});
-
-	onDestroy(() => {
-		for (const url of Object.values(blobUrls)) {
-			URL.revokeObjectURL(url);
-		}
-	});
+	const waiting = $derived(
+		!images.length || images.some((i) => !blobUrls[i.imageId] && !loadErrors.has(i.imageId))
+	);
 
 	function openLightbox(index: number) {
 		lightboxIndex = index;
@@ -145,6 +143,26 @@
 		panY = 0;
 	}
 
+	let deleting = $state(false);
+	let deleteError = $state(false);
+
+	async function removeImage(id: string) {
+		if (deleting || !window.confirm('Delete this image permanently? The conversation will remain.'))
+			return;
+		deleting = true;
+		deleteError = false;
+		try {
+			await api.delete<void>('/api/images/' + encodeURIComponent(id));
+			if (blobUrls[id]) URL.revokeObjectURL(blobUrls[id]);
+			delete blobUrls[id];
+			loadErrors = new Set([...loadErrors, id]);
+		} catch {
+			deleteError = true;
+		} finally {
+			deleting = false;
+		}
+	}
+
 	function downloadImage(img: GeneratedImageInfo) {
 		const src = blobUrls[img.imageId];
 		if (!src) return;
@@ -179,82 +197,90 @@
 </script>
 
 <div class="generated-image-block" class:gallery={isGallery}>
-	<div class="image-gallery" class:multi={isGallery}>
-		{#each images as img, i (img.imageId)}
-			<div class="image-card">
-				{#if loadErrors.has(img.imageId)}
-					<div class="image-placeholder error">
-						<svg
-							width="24"
-							height="24"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="1.5"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							aria-hidden="true"
+	{#if waiting}
+		<div class="image-placeholder loading"><GenerationMask label="Generating image" silent /></div>
+	{:else}
+		<div class="image-gallery" class:multi={isGallery}>
+			{#each images as img, i (img.imageId)}
+				<div class="image-card">
+					{#if loadErrors.has(img.imageId)}
+						<div class="image-placeholder error">
+							<svg
+								width="24"
+								height="24"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.5"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<circle cx="12" cy="12" r="10" />
+								<line x1="12" y1="8" x2="12" y2="12" />
+								<line x1="12" y1="16" x2="12.01" y2="16" />
+							</svg>
+							<span>Image unavailable</span>
+						</div>
+					{:else if blobUrls[img.imageId]}
+						<button
+							type="button"
+							class="image-btn"
+							onclick={() => openLightbox(i)}
+							aria-label="View full size"
 						>
-							<circle cx="12" cy="12" r="10" />
-							<line x1="12" y1="8" x2="12" y2="12" />
-							<line x1="12" y1="16" x2="12.01" y2="16" />
-						</svg>
-						<span>Failed to load</span>
-					</div>
-				{:else if blobUrls[img.imageId]}
-					<button
-						type="button"
-						class="image-btn"
-						onclick={() => openLightbox(i)}
-						aria-label="View full size"
-					>
-						<img
-							src={blobUrls[img.imageId]}
-							alt={img.revisedPrompt ?? 'Generated image'}
-							class="gen-image"
-						/>
-					</button>
-				{:else}
-					<div class="image-placeholder loading">
-						<div class="shimmer"></div>
-					</div>
-				{/if}
-				<div class="image-meta">
-					<span class="dimensions">{img.width}&times;{img.height}</span>
-					<span class="size">{formatSize(img.byteSize)}</span>
-					<button
-						type="button"
-						class="action-btn"
-						onclick={() => downloadImage(img)}
-						aria-label="Download image"
-						disabled={!blobUrls[img.imageId]}
-					>
-						<svg
-							width="14"
-							height="14"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							aria-hidden="true"
+							<img
+								src={blobUrls[img.imageId]}
+								alt={img.revisedPrompt ?? 'Generated image'}
+								class="gen-image"
+							/>
+						</button>
+					{/if}
+					<div class="image-meta">
+						<span class="dimensions">{img.width}&times;{img.height}</span>
+						<span class="size">{formatSize(img.byteSize)}</span>
+						<button
+							type="button"
+							class="action-btn"
+							onclick={() => downloadImage(img)}
+							aria-label="Download image"
+							disabled={!blobUrls[img.imageId]}
 						>
-							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-							<polyline points="7 10 12 15 17 10" />
-							<line x1="12" y1="15" x2="12" y2="3" />
-						</svg>
-					</button>
+							<svg
+								width="14"
+								height="14"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+								<polyline points="7 10 12 15 17 10" />
+								<line x1="12" y1="15" x2="12" y2="3" />
+							</svg>
+						</button>
+						{#if blobUrls[img.imageId]}
+							<button
+								type="button"
+								class="action-btn text"
+								disabled={deleting}
+								onclick={() => removeImage(img.imageId)}>Delete image</button
+							>
+						{/if}
+					</div>
 				</div>
-			</div>
-		{/each}
-	</div>
+			{/each}
+		</div>{/if}
 
 	{#if prompt}
 		<p class="caption">{prompt}</p>
 	{/if}
 
-	{#if onregenerate || oneditregenerate}
+	{#if deleteError}<small role="alert">Could not delete the image.</small>{/if}
+	{#if prompt && (onregenerate || oneditregenerate)}
 		<div class="actions">
 			{#if onregenerate}
 				<button type="button" class="action-btn text" onclick={handleRegenerate}>
@@ -538,19 +564,6 @@
 		overflow: hidden;
 	}
 
-	.shimmer {
-		position: absolute;
-		inset: 0;
-		background: linear-gradient(
-			90deg,
-			var(--color-surface-sunken) 25%,
-			var(--color-surface-elevated) 50%,
-			var(--color-surface-sunken) 75%
-		);
-		background-size: 200% 100%;
-		animation: shimmer 1.5s ease-in-out infinite;
-	}
-
 	.image-meta {
 		display: flex;
 		align-items: center;
@@ -711,18 +724,17 @@
 		margin: 0 var(--space-1);
 	}
 
-	@keyframes shimmer {
-		0% {
-			background-position: 200% 0;
-		}
-		100% {
-			background-position: -200% 0;
+	@media (prefers-reduced-motion: no-preference) {
+		.image-gallery {
+			animation: reveal 180ms ease-out;
 		}
 	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.shimmer {
-			animation: none;
+	@keyframes reveal {
+		from {
+			opacity: 0.25;
+		}
+		to {
+			opacity: 1;
 		}
 	}
 </style>

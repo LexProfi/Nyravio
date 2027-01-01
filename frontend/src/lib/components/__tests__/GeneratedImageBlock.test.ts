@@ -17,7 +17,11 @@
 import { expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, cleanup } from '@testing-library/svelte';
 import GeneratedImageBlock from '../GeneratedImageBlock.svelte';
-vi.mock('#lib/api/client.ts', () => ({ fetchImageUrl: async () => 'blob:local' }));
+const remove = vi.hoisted(() => vi.fn());
+vi.mock('#lib/api/client.ts', () => ({
+	api: { delete: remove },
+	fetchImageUrl: async () => 'blob:local'
+}));
 it('closes only the active gallery and restores its trigger', async () => {
 	const outer = vi.fn();
 	window.addEventListener('keydown', outer);
@@ -41,5 +45,38 @@ it('closes only the active gallery and restores its trigger', async () => {
 		cleanup();
 		vi.unstubAllGlobals();
 		window.removeEventListener('keydown', outer);
+	}
+});
+
+it('waits for decode and requires confirmation before deleting the stored image', async () => {
+	let ready!: () => void;
+	const decoded = new Promise<void>((resolve) => (ready = resolve));
+	vi.stubGlobal(
+		'Image',
+		class {
+			decode = () => decoded;
+		}
+	);
+	vi.stubGlobal('URL', { revokeObjectURL: vi.fn() });
+	const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+	try {
+		const { container } = render(GeneratedImageBlock, {
+			images: [{ imageId: 'a', url: '', mimeType: 'image/png', width: 1, height: 1, byteSize: 10 }]
+		});
+		await Promise.resolve();
+		expect(container.querySelector('.image-placeholder.loading')).toBeTruthy();
+		expect(screen.queryByRole('img')).toBeNull();
+		ready();
+		const button = await screen.findByText('Delete image');
+		await fireEvent.click(button);
+		expect(remove).not.toHaveBeenCalled();
+		await fireEvent.click(button);
+		expect(remove).toHaveBeenCalledWith('/api/images/a');
+		expect(await screen.findByText(/unavailable|failed to load|could not load/i)).toBeTruthy();
+		expect(screen.queryByRole('img')).toBeNull();
+	} finally {
+		confirm.mockRestore();
+		cleanup();
+		vi.unstubAllGlobals();
 	}
 });

@@ -23,11 +23,12 @@
 	);
 
 	import { integer } from '#lib/admin/numbers.ts';
-	import { onMount } from 'svelte';
+	import { api } from '#lib/api/client.ts';
+	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
 	import { HttpError } from '#lib/api/types.ts';
-	import type { ImageGenerationConfig } from '#lib/admin/types.ts';
+	import type { ProviderConnectionResponse, ImageGenerationConfig } from '#lib/admin/types.ts';
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
 
@@ -41,12 +42,11 @@
 		safetyEnabled: true,
 		safetyBlocklist: [],
 		maxImagesPerRequest: 4,
-		allowedSizes: ['1024x1024', '1024x1792', '1792x1024'],
+		allowedSizes: ['1024x1024', '1024x1536', '1536x1024'],
 		defaultSize: '1024x1024',
-		defaultQuality: 'standard',
-		defaultStyle: 'natural',
-		callTimeoutSeconds: 60,
-		downloadTimeoutSeconds: 30
+		defaultQuality: 'auto',
+		outputFormat: 'png',
+		callTimeoutSeconds: 60
 	};
 
 	let loading = $state(true);
@@ -63,10 +63,107 @@
 	let allowedSizesText = $state(DEFAULTS.allowedSizes!.join(', '));
 	let defaultSize = $state(DEFAULTS.defaultSize!);
 	let defaultQuality = $state(DEFAULTS.defaultQuality!);
-	let defaultStyle = $state(DEFAULTS.defaultStyle!);
+	let modelId = $state('');
+	let destination = $state('');
+	let outputFormat = $state('png');
 	let callTimeoutSeconds = $state(String(DEFAULTS.callTimeoutSeconds));
-	let downloadTimeoutSeconds = $state(String(DEFAULTS.downloadTimeoutSeconds));
-
+	let providers = $state<ProviderConnectionResponse[]>([]);
+	let providerConnectionId = $state('');
+	const selected = $derived(
+		providers.find(
+			(p) => String(p.connectionIndex) === providerConnectionId && destination === p.baseUrl
+		)
+	);
+	const official = $derived(selected && new URL(selected.baseUrl).hostname === 'api.openai.com');
+	const supported = [
+		'gpt-image-2.6-flare',
+		'gpt-image-2.6-sunburst',
+		'gpt-image-2.5-flare',
+		'gpt-image-2.5-sunburst',
+		'gpt-image-2.5-flare-2026-09-08',
+		'gpt-image-2.5-sunburst-2026-09-08',
+		'gpt-image-2',
+		'gpt-image-2-2026-04-21'
+	];
+	const qualities = $derived([
+		'auto',
+		'low',
+		'medium',
+		'high',
+		...(/^gpt-image-2\.[56]-/.test(modelId) ? ['xhigh', 'max'] : [])
+	]);
+	const allowed = $derived(selected?.allowedModels ?? []);
+	let suggestions = $state<string[]>([]);
+	const choices = $derived(
+		[...new Set([...(official ? supported : []), ...suggestions])].filter(
+			(id) => (!allowed.length || allowed.includes(id)) && (!official || supported.includes(id))
+		)
+	);
+	let discovery = $state('');
+	let request: AbortController | undefined;
+	let suggestedDefault = false;
+	function resetDiscovery() {
+		request?.abort();
+		suggestions = [];
+		discovery = '';
+	}
+	onDestroy(resetDiscovery);
+	function endpoint(url: string) {
+		const base = url.replace(/\/+$/, '');
+		return base + (base.endsWith('/v1') ? '' : '/v1') + '/images/generations';
+	}
+	function compatible(p: ProviderConnectionResponse) {
+		if (
+			!['OPENAI_COMPATIBLE', 'LOCAL'].includes(p.providerType) ||
+			p.managedCredential ||
+			['MCP_OAUTH', 'CLOUD_KEY_VERSIONED'].includes(p.authStrategy)
+		)
+			return false;
+		try {
+			const u = new URL(p.baseUrl);
+			return (
+				['http:', 'https:'].includes(u.protocol) &&
+				!u.username &&
+				!u.password &&
+				!/[?#]/.test(p.baseUrl)
+			);
+		} catch {
+			return false;
+		}
+	}
+	function choose(id: string) {
+		resetDiscovery();
+		providerConnectionId = id;
+		const provider = providers.find((p) => String(p.connectionIndex) === id);
+		destination = provider?.baseUrl ?? '';
+		if (id && (!modelId || suggestedDefault)) {
+			suggestedDefault = !!provider && new URL(provider.baseUrl).hostname === 'api.openai.com';
+			modelId = suggestedDefault ? 'gpt-image-2.6-flare' : '';
+		}
+	}
+	async function discover() {
+		if (!selected) return;
+		resetDiscovery();
+		const current = (request = new AbortController());
+		discovery = 'Looking up model IDs…';
+		try {
+			const page = await api.get<{ status: string; items: { id: string }[] }>(
+				'/api/admin/llm-providers/' + selected.connectionIndex + '/models?ollama=false',
+				false,
+				current.signal
+			);
+			if (current.signal.aborted) return;
+			if (page.status !== 'OK') throw new Error();
+			suggestions = Array.from(
+				new Set(page.items.map((m) => m.id).filter((id) => /image|flux|diffusion/i.test(id)))
+			);
+			discovery = suggestions.length
+				? 'Suggested IDs only. Confirm image generation support with your provider.'
+				: 'No image generation IDs found on this page. Enter a model ID manually.';
+		} catch {
+			if (!current.signal.aborted) discovery = 'Discovery unavailable. Enter a model ID manually.';
+		}
+	}
 	let serverSnapshot = $state('');
 
 	const currentSnapshot = $derived(
@@ -81,7 +178,10 @@
 			allowedSizesText,
 			defaultSize,
 			defaultQuality,
-			defaultStyle,
+			modelId,
+			providerConnectionId,
+			destination,
+			outputFormat,
 			callTimeoutSeconds
 		})
 	);
@@ -97,6 +197,7 @@
 		loading = true;
 		loadError = '';
 		try {
+			providers = (await adminApi.listLlmProviders()).filter(compatible);
 			const entry = await adminApi.getConfig<ImageGenerationConfig>(CONFIG_KEY);
 			version = entry.version ?? 'absent';
 			applyValues(entry.value);
@@ -122,12 +223,14 @@
 		allowedSizesText = (cfg.allowedSizes ?? DEFAULTS.allowedSizes!).join(', ');
 		defaultSize = cfg.defaultSize ?? DEFAULTS.defaultSize!;
 		defaultQuality = cfg.defaultQuality ?? DEFAULTS.defaultQuality!;
-		defaultStyle = cfg.defaultStyle ?? DEFAULTS.defaultStyle!;
+		resetDiscovery();
+		suggestedDefault = false;
+		providerConnectionId = cfg.providerConnectionId ?? '';
+		destination = cfg.endpoint ?? '';
+		modelId = cfg.modelId ?? '';
+		outputFormat = cfg.outputFormat ?? 'png';
 		callTimeoutSeconds = String(cfg.callTimeoutSeconds ?? DEFAULTS.callTimeoutSeconds);
 		if (updateSnapshot) {
-			downloadTimeoutSeconds = String(
-				cfg.downloadTimeoutSeconds ?? DEFAULTS.downloadTimeoutSeconds
-			);
 			serverSnapshot = JSON.stringify({
 				enabled,
 				defaultProvider,
@@ -139,7 +242,10 @@
 				allowedSizesText,
 				defaultSize,
 				defaultQuality,
-				defaultStyle,
+				modelId,
+				providerConnectionId,
+				destination,
+				outputFormat,
 				callTimeoutSeconds
 			});
 		}
@@ -162,6 +268,23 @@
 				.map((s) => s.trim())
 				.filter((s) => s.length > 0);
 
+			if (
+				enabled &&
+				(!selected?.enabled ||
+					!modelId.trim() ||
+					(official && !supported.includes(modelId.trim())) ||
+					(allowed.length && !allowed.includes(modelId.trim())) ||
+					/^dall-e-/i.test(modelId.trim()))
+			)
+				throw new Error('Choose an active connection and a supported image model.');
+			if (
+				enabled &&
+				(!sizes.includes(defaultSize) ||
+					sizes.some((x) => !DEFAULTS.allowedSizes?.includes(x)) ||
+					!qualities.includes(defaultQuality) ||
+					!['png', 'jpeg'].includes(outputFormat))
+			)
+				throw new Error('Review the allowed sizes, default size, quality and output format.');
 			const value: ImageGenerationConfig = {
 				enabled,
 				defaultProvider: defaultProvider.trim() || DEFAULTS.defaultProvider,
@@ -173,7 +296,10 @@
 				allowedSizes: sizes.length > 0 ? sizes : DEFAULTS.allowedSizes,
 				defaultSize: defaultSize.trim() || DEFAULTS.defaultSize,
 				defaultQuality: defaultQuality.trim() || DEFAULTS.defaultQuality,
-				defaultStyle: defaultStyle.trim() || DEFAULTS.defaultStyle,
+				modelId: modelId.trim(),
+				providerConnectionId,
+				endpoint: destination,
+				outputFormat,
 				callTimeoutSeconds: integer(callTimeoutSeconds, 1, 300)
 			};
 
@@ -218,19 +344,73 @@
 						<span class="toggle-text">Image generation enabled</span>
 					</label>
 					<p class="form-hint">
-						Allow the assistant to generate images via the generate_image tool. Disabled by default.
+						The assistant may send a prompt to the selected provider and incur charges. No extra
+						prompt rewriting call is made.
 					</p>
 				</div>
 
 				<div class="form-row">
 					<label class="form-label" for="ig-provider">Default provider</label>
 					<select id="ig-provider" class="form-input" bind:value={defaultProvider}>
-						<option value="openai">OpenAI (DALL·E)</option>
+						<option value="openai">OpenAI Images API</option>
 					</select>
-					<p class="form-hint">Provider used for image generation requests.</p>
+				</div>
+				<div class="form-row">
+					<label class="form-label" for="ig-connection">Image connection</label>
+					<select
+						class="form-input"
+						id="ig-connection"
+						value={selected ? providerConnectionId : ''}
+						onchange={(e) => choose(e.currentTarget.value)}
+					>
+						<option value="">Choose a connection</option>
+						{#each providers as provider (provider.connectionIndex)}
+							<option value={String(provider.connectionIndex)} disabled={!provider.enabled}
+								>{provider.connectionName || new URL(provider.baseUrl).host} · #{provider.connectionIndex}{provider.enabled
+									? ''
+									: ' (disabled)'}</option
+							>
+						{/each}
+					</select>
+					{#if selected?.enabled}<p class="form-hint" style="overflow-wrap:anywhere">
+							Prompt destination · {endpoint(selected.baseUrl)}
+						</p>
+					{:else}<p class="form-hint">
+							Generation is unavailable until you select an active connection and save.
+						</p>{/if}
+				</div>
+				<div class="form-row">
+					<label class="form-label" for="ig-model">Image model</label>
+					<input
+						id="ig-model"
+						class="form-input"
+						list="ig-options"
+						bind:value={modelId}
+						oninput={() => (suggestedDefault = false)}
+						placeholder="Exact model ID"
+					/>
+					<datalist id="ig-options"
+						>{#each choices as id (id)}<option value={id}></option>{/each}</datalist
+					>
+					<Button size="sm" variant="secondary" disabled={!selected?.enabled} onclick={discover}
+						>Discover model IDs</Button
+					>
+					<p class="form-hint">
+						{discovery ||
+							'Discovery checks the model catalog only. It does not verify image generation or create an image.'}
+					</p>
+					{#if ['gpt-image-2', 'gpt-image-2-2026-04-21'].includes(modelId) && official}<p
+							class="form-hint"
+						>
+							OpenAI plans to retire this model on February 10, 2027.
+						</p>{/if}
+					{#if !qualities.includes(defaultQuality) || allowedSizesText
+							.split(',')
+							.some((x) => !DEFAULTS.allowedSizes?.includes(x.trim()))}<p class="form-hint">
+							Legacy options detected. Review image defaults before enabling generation.
+						</p>{/if}
 				</div>
 			</div>
-
 			<div class="form-section">
 				<h4 class="form-section-title">Rate limits</h4>
 
@@ -300,10 +480,12 @@
 						id="ig-allowed-sizes"
 						class="form-input"
 						type="text"
-						placeholder="1024x1024, 1024x1792, 1792x1024"
+						placeholder="1024x1024, 1024x1536, 1536x1024"
 						bind:value={allowedSizesText}
 					/>
-					<p class="form-hint">Comma-separated list of allowed image dimensions.</p>
+					<p class="form-hint">
+						Choose from 1024x1024, 1024x1536 and 1536x1024. Separate sizes with commas.
+					</p>
 				</div>
 
 				<div class="form-row-triple">
@@ -321,20 +503,17 @@
 					<div class="form-row">
 						<label class="form-label" for="ig-default-quality">Default quality</label>
 						<select id="ig-default-quality" class="form-input" bind:value={defaultQuality}>
-							<option value="standard">standard</option>
-							<option value="high-definition">high-definition</option>
+							{#each qualities as quality (quality)}<option value={quality}>{quality}</option
+								>{/each}
 						</select>
 					</div>
-
 					<div class="form-row">
-						<label class="form-label" for="ig-default-style">Default style</label>
-						<select id="ig-default-style" class="form-input" bind:value={defaultStyle}>
-							<option value="natural">natural</option>
-							<option value="stylized">stylized</option>
-						</select>
+						<label class="form-label" for="ig-format">Output format</label>
+						<select id="ig-format" class="form-input" bind:value={outputFormat}
+							><option value="png">PNG</option><option value="jpeg">JPEG</option></select
+						>
 					</div>
 				</div>
-
 				<div class="form-row">
 					<label class="form-label" for="ig-max-images">Max images per request</label>
 					<input
@@ -365,24 +544,12 @@
 						<p class="form-hint">Timeout for image generation API calls.</p>
 					</div>
 
-					<div class="form-row">
-						<label class="form-label" for="ig-download-timeout">Download timeout (seconds)</label>
-						<input
-							id="ig-download-timeout"
-							disabled
-							class="form-input form-input-narrow"
-							type="number"
-							min="1"
-							max="120"
-							value={downloadTimeoutSeconds}
-						/>
-						<p class="form-hint">
-							The current provider returns image data directly. No separate download is needed.
-						</p>
-					</div>
+					<p class="form-hint">
+						Up to 8 MiB per image and 16 MiB per encoded response. Large batches may exceed this
+						limit. Stopping does not guarantee a refund.
+					</p>
 				</div>
 			</div>
-
 			<div class="form-actions">
 				<Button variant="ghost" size="sm" onclick={resetToDefaults} disabled={saving}>
 					Reset to defaults

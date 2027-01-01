@@ -190,7 +190,16 @@
 	// would occupy a new line even when the paragraph still has room.
 	function cursor(node: HTMLElement) {
 		$effect(() => {
-			if (phase !== 'text' || loadingPreviews || !displayContent.trim()) return;
+			if (
+				phase !== 'text' ||
+				toolCalls.some(
+					(t) =>
+						t.name === GENERATE_IMAGE_TOOL && (t.status === 'pending' || t.status === 'running')
+				) ||
+				loadingPreviews ||
+				!displayContent.trim()
+			)
+				return;
 			void segments;
 			let tail = node.lastElementChild;
 			while (

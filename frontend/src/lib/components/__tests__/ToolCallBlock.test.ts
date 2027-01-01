@@ -69,6 +69,24 @@ describe('tool outcomes', () => {
 		render(ToolCallBlock, { toolCall: makeTool({ status: 'awaiting_approval' }) });
 		expect(screen.getByText('Awaiting approval…')).toBeTruthy();
 	});
+	it('masks pending image calls and exposes no inert actions or tool arguments', () => {
+		const { container } = render(ToolCallBlock, {
+			toolCall: makeTool({ name: 'generate_image', status: 'running' })
+		});
+		expect(container.querySelector('.image-placeholder.loading')).toBeTruthy();
+		expect(container.querySelector('button, img, pre')).toBeNull();
+		expect(container.textContent).not.toContain('generate_image');
+	});
+	it('explains missing results without exposing error payloads', () => {
+		render(ToolCallBlock, {
+			toolCall: makeTool({
+				name: 'generate_image',
+				status: 'failed',
+				error: 'UNKNOWN: internal detail'
+			})
+		});
+		expect(screen.getByRole('alert').textContent).toBe('Image outcome unknown. Charges may apply.');
+	});
 	it('keeps generated images visible without a call card', async () => {
 		const result = JSON.stringify({
 			status: 'success',

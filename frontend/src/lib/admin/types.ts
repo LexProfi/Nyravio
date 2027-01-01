@@ -423,6 +423,10 @@ export interface PersonalToolServersConfig {
 }
 
 export interface ImageGenerationConfig {
+	providerConnectionId?: string;
+	endpoint?: string;
+	modelId?: string;
+	outputFormat?: string;
 	enabled?: boolean;
 	defaultProvider?: string;
 	dailyQuotaPerTenant?: number;
