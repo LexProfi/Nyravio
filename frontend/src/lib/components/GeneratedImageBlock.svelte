@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { modalOverlay } from './modal-focus.ts';
 	import GenerationMask from './GenerationMask.svelte';
@@ -40,6 +40,7 @@
 	let removed = $state<Record<string, boolean>>({});
 	let attempts = $state<Record<string, number>>({});
 	let viewer = $state('');
+	let closeButton = $state<HTMLButtonElement>();
 	let menu = $state('');
 	let info = $state<Details | null>(null);
 	let lookupFailed = $state(false);
@@ -85,6 +86,12 @@
 			request?.abort();
 		};
 	});
+	// A keyed teardown can still see the previous viewer selection.
+	// Reconcile against the committed gallery after a sibling is removed.
+	$effect(() => {
+		if (viewer && !visible.some((img) => img.imageId === viewer)) show(ready[0]);
+		if (selected && !visible.some((img) => img.imageId === selected?.imageId)) dismiss();
+	});
 	function mount(node: HTMLElement, id: string) {
 		let cancel: (() => void) | undefined;
 		function start() {
@@ -126,8 +133,6 @@
 				cancel?.();
 				delete urls[id];
 				delete errors[id];
-				if (viewer === id) viewer = '';
-				if (selected?.imageId === id) dismiss();
 			}
 		};
 	}
@@ -192,6 +197,8 @@
 				await api.delete('/api/images/' + encodeURIComponent(id));
 				channel?.postMessage(id);
 				forget(id);
+				await tick();
+				closeButton?.focus({ preventScroll: true });
 			} else if (action === 'generate' && info?.image.prompt) {
 				const prompt = info.image.prompt;
 				show();
@@ -359,8 +366,12 @@
 	{#if failed}<small role="alert">Action failed. Please try again.</small>{/if}
 	{#if current}
 		<div class="overlay" role="dialog" aria-modal="true" aria-label="Image viewer" use:viewerFocus>
-			<button class="close" data-initial-focus aria-label="Close lightbox" onclick={() => show()}
-				>×</button
+			<button
+				bind:this={closeButton}
+				class="close"
+				data-initial-focus
+				aria-label="Close lightbox"
+				onclick={() => show()}>×</button
 			>
 			{@render actions(current, true)}
 			<div
@@ -371,6 +382,8 @@
 					scale(zoom - e.deltaY * 0.002);
 				}}
 				onpointerdown={(e) => {
+					// Dragging the raster must not move keyboard focus out of the dialog.
+					e.preventDefault();
 					if (zoom > 1) {
 						drag = { x: e.clientX - x, y: e.clientY - y };
 						e.currentTarget.setPointerCapture(e.pointerId);

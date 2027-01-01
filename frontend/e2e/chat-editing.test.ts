@@ -1061,6 +1061,7 @@ test('image gallery keeps decoded siblings visible and edits the selected genera
 	await page.route('**/api/images/*', async (r) => {
 		const id = r.request().url().split('/').pop()!;
 		hits.push(id);
+		if (r.request().method() === 'DELETE') return r.fulfill({ status: 204 });
 		if (id === 'north') await pending;
 		if (id === 'west' && hits.filter((i) => i === id).length === 1)
 			return r.fulfill({ status: 503 });
@@ -1089,4 +1090,27 @@ test('image gallery keeps decoded siblings visible and edits the selected genera
 	await second.getByText('Edit prompt').click();
 	await expect(page.getByLabel('Message input', { exact: true })).toHaveValue('South shore');
 	expect(hits.sort()).toEqual(['north', 'south', 'west', 'west']);
+	const opener = second.getByLabel('View full size');
+	await opener.click();
+	const viewer = page.getByRole('dialog', { name: 'Image viewer' });
+	await viewer.getByLabel('Zoom in').click();
+	const stage = viewer.locator('.stage');
+	await stage.hover();
+	await page.mouse.down();
+	await page.mouse.move(500, 300, { steps: 3 });
+	await page.mouse.up();
+	await page.keyboard.press('ArrowRight');
+	await expect(viewer.getByLabel('Reset zoom')).toHaveText('100%');
+	await expect(viewer.getByAltText('Generated image 3')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(opener).toBeFocused();
+	await opener.click();
+	await viewer.getByLabel('More actions').click();
+	await viewer.getByText('Delete image').click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete image' }).click();
+	await expect(gallery.locator('img')).toHaveCount(2);
+	await expect(viewer.getByAltText('Generated image 2')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(viewer).toHaveCount(0);
+	expect(hits).toEqual(['north', 'south', 'west', 'west', 'south']);
 });
