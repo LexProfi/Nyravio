@@ -183,7 +183,7 @@ public final class ResponseProvenance {
                 case "Tool execution was cancelled", "Tool execution cancelled" -> "cancelled";
                 default -> "denied";
             };
-            case ToolCallResult.Failure f -> f.errorMessage() != null && f.errorMessage().startsWith("UNKNOWN:")
+            case ToolCallResult.Failure f -> f.outcomeUnknown()
                     ? "unknown" : "failed";
             case ToolCallResult.ApprovalPending ignored -> "unknown";
             default -> "completed";
