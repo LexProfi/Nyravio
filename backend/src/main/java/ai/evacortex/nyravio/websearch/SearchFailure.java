@@ -16,7 +16,7 @@ package ai.evacortex.nyravio.websearch;
 
 /** Safe, finite outcomes for search checks and model calls. */
 public final class SearchFailure extends RuntimeException {
-    public enum Kind { UNAVAILABLE, AUTHORIZATION, TIMEOUT, RATE_LIMIT, POLICY, INVALID_RESPONSE }
+    public enum Kind { UNAVAILABLE, AUTHORIZATION, TIMEOUT, RATE_LIMIT, POLICY, SOURCE_LIMIT, SEARXNG_FORBIDDEN, INVALID_RESPONSE }
 
     private final Kind kind;
 
@@ -25,6 +25,8 @@ public final class SearchFailure extends RuntimeException {
             case AUTHORIZATION -> "Web search could not authenticate.";
             case TIMEOUT -> "Web search timed out.";
             case RATE_LIMIT -> "Web search reached its rate limit.";
+            case SOURCE_LIMIT -> "Web search reached the source budget.";
+            case SEARXNG_FORBIDDEN -> "The search service refused the request.";
             case POLICY -> "Web search is blocked by policy.";
             case INVALID_RESPONSE -> "Web search returned an invalid response.";
             case UNAVAILABLE -> "Web search is unavailable.";

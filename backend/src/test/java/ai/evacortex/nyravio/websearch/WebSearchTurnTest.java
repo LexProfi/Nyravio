@@ -33,10 +33,10 @@ class WebSearchTurnTest {
         turn.order(List.of("first", "second"));
         var later = turn.inOrder("second", () -> 2);
         assertThat(later).isNotDone();
-        var hits = turn.once("ice", List::of);
+        var hits = turn.once("ice", SearchResults::empty);
         assertThat(turn.once("ice", () -> { throw new AssertionError(); })).isSameAs(hits);
-        assertThat(turn.once("ice 2026", List::of)).isNotSameAs(hits);
-        assertThat(new WebSearchTurn().once("ice", List::of)).isNotSameAs(hits);
+        assertThat(turn.once("ice 2026", SearchResults::empty)).isNotSameAs(hits);
+        assertThat(new WebSearchTurn().once("ice", SearchResults::empty)).isNotSameAs(hits);
         turn.complete("first");
         assertThat(later.join()).isEqualTo(2);
     }
@@ -47,10 +47,10 @@ class WebSearchTurnTest {
                 [{"url":"https://user@example.org","title":"private"},
                 {"url":"javascript:bad","title":"bad"},
                 {"url":"https://example.org/a","title":"<b>Ice</b>","content":"🌍ice"},
-                {"url":"https://EXAMPLE.org/a#same","title":"duplicate"}]
+                {"url":"https://EXAMPLE.org/a#same","title":"Ice","content":"🌍"}]
                 """);
         var hits = SearchResults.read(rows, 5, 1, "url", "content");
-        assertThat(hits).containsExactly(new WebSearchResult("Ice", "https://example.org/a", "🌍"));
+        assertThat(hits.hits()).containsExactly(new WebSearchResult("Ice", "https://example.org/a", "🌍"));
         assertThat(BraveSearchAdapter.limitQuery("🌍".repeat(601))).isEqualTo("🌍".repeat(600));
         assertThat(BraveSearchAdapter.limitQuery("ice\u2003".repeat(76))).isEqualTo("ice\u2003".repeat(74) + "ice");
     }
@@ -66,5 +66,17 @@ class WebSearchTurnTest {
                         default -> SearchFailure.Kind.UNAVAILABLE;
                     }));
         }
+    }
+
+    @Test
+    void preservesDifferentSnippetsAtOneAddressWithoutRepeatingIdenticalHits() {
+        var rows = new tools.jackson.databind.ObjectMapper().readTree("""
+                [{"url":"https://example.org/a","content":"A"},
+                 {"url":"https://example.org/a","content":"B"},
+                 {"url":"https://example.org/a","content":"A"}]
+                """);
+        var result = SearchResults.read(rows, 5, 100, "url", "content");
+        assertThat(result.returned()).isEqualTo(3);
+        assertThat(result.hits()).extracting(WebSearchResult::content).containsExactly("A", "B");
     }
 }

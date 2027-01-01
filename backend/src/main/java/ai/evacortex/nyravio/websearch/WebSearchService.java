@@ -75,11 +75,21 @@ public class WebSearchService {
         return "brave".equalsIgnoreCase(config.provider()) ? BraveSearchAdapter.limitQuery(text) : text;
     }
 
-    List<WebSearchResult> search(WebSearchConfig config, String query, Integer maxResults,
+    SearchResults search(WebSearchConfig config, String query, Integer maxResults,
                                  ai.evacortex.nyravio.llm.ExecutionControl control) {
+        if (!config.usable()) throw new SearchFailure(SearchFailure.Kind.POLICY);
+        return execute(config, query, maxResults, control);
+    }
+
+    SearchResults check(WebSearchConfig config) {
+        return execute(config, "weather", 1, null);
+    }
+
+    private SearchResults execute(WebSearchConfig config, String query, Integer maxResults,
+                                  ai.evacortex.nyravio.llm.ExecutionControl control) {
         try {
-            if (!config.usable()) throw new SearchFailure(SearchFailure.Kind.POLICY);
-            if (query == null || query.isBlank()) return List.of();
+            if (!config.configured()) throw new SearchFailure(SearchFailure.Kind.POLICY);
+            if (query == null || query.isBlank()) return SearchResults.empty();
             String truncatedQuery = query(config, query);
             int effectiveMaxResults = maxResults != null && maxResults > 0
                     ? Math.min(maxResults, config.resultCount()) : config.resultCount();

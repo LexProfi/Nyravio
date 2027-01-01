@@ -124,8 +124,7 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
             String id = call.toolCallId();
             return turn.once(query, () -> webSearchService.search(config, query, null, context.executionControl()))
                     .thenCompose(results -> turn.<ToolCallResult>inOrder(id, () -> new ToolCallResult.Success(
-                            id, call.name(), results.isEmpty() ? "No web search results found for the query."
-                                    : trace.format(id, results))))
+                            id, call.name(), trace.format(id, results.hits(), results.returned()))))
                     .exceptionally(error -> {
                         var cause = error.getCause() instanceof SearchFailure f ? f
                                 : new SearchFailure(SearchFailure.Kind.UNAVAILABLE);

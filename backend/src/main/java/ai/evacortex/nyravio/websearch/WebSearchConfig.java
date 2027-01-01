@@ -58,7 +58,11 @@ public record WebSearchConfig(
     static final String FIELD_TOOL_MODE_ENABLED = "toolModeEnabled";
 
     public boolean usable() {
-        if (!enabled || !toolModeEnabled) return false;
+        return toolModeEnabled && configured();
+    }
+
+    boolean configured() {
+        if (!enabled) return false;
         return switch (provider.toLowerCase(java.util.Locale.ROOT)) {
             case "searxng" -> selfHostedUrl != null && !selfHostedUrl.isBlank();
             case "brave", "google_cse", "tavily" -> credential != null && !credential.isBlank();

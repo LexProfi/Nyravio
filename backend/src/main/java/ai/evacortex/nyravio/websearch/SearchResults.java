@@ -21,8 +21,15 @@ import java.util.Locale;
 import tools.jackson.databind.JsonNode;
 
 /** Normalize untrusted provider records before applying the result limit. */
-final class SearchResults {
-    private SearchResults() {}
+public record SearchResults(int returned, List<WebSearchResult> hits) {
+    public SearchResults {
+        hits = List.copyOf(hits);
+    }
+
+    static SearchResults empty() { return new SearchResults(0, List.of()); }
+    boolean isEmpty() { return hits.isEmpty(); }
+
+    private record Fragment(String address, String title, String content) {}
 
     static String truncate(String value, int limit) {
         if (value == null || limit <= 0) return "";
@@ -37,9 +44,9 @@ final class SearchResults {
         return truncate(text.replaceAll("[\\p{Cntrl}\\u202a-\\u202e\\u2066-\\u2069]+", " ").strip(), limit);
     }
 
-    static List<WebSearchResult> read(JsonNode rows, int count, int length, String link, String snippet) {
+    static SearchResults read(JsonNode rows, int count, int length, String link, String snippet) {
         if (rows == null || !rows.isArray()) throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
-        var hits = new LinkedHashMap<String, WebSearchResult>();
+        var hits = new LinkedHashMap<Fragment, WebSearchResult>();
         for (JsonNode row : rows) {
             if (hits.size() >= count) break;
             var field = row.get(link);
@@ -51,16 +58,16 @@ final class SearchResults {
                 String url = uri.toString();
                 String key = uri.getScheme().toLowerCase(Locale.ROOT) + "://" + uri.getRawAuthority().toLowerCase(Locale.ROOT)
                         + uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
-                if (hits.containsKey(key)) continue;
                 String title = plain(row.get("title"), 200);
                 String content = plain(row.get(snippet), length);
                 if (title.isBlank() && content.isBlank()) continue;
-                hits.put(key, new WebSearchResult(title.isBlank() ? uri.getHost() : title, url, content));
+                if (title.isBlank()) title = uri.getHost();
+                hits.putIfAbsent(new Fragment(key, title, content), new WebSearchResult(title, url, content));
             } catch (IllegalArgumentException malformed) {
                 // One invalid URL must not suppress usable neighbours.
             }
         }
         if (hits.isEmpty() && !rows.isEmpty()) throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
-        return List.copyOf(hits.values());
+        return new SearchResults(rows.size(), List.copyOf(hits.values()));
     }
 }

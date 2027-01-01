@@ -69,7 +69,7 @@ class GoogleCseSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "mykey:mycx", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         assertThat(results).hasSize(1);
         assertThat(results.getFirst().title()).isEqualTo("Google Result");

@@ -21,7 +21,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -55,7 +54,7 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
     }
 
     @Override
-    public List<WebSearchResult> search(WebSearchRequest request) {
+    public SearchResults search(WebSearchRequest request) {
         try {
             String[] parts = parseCredential(request.credential());
             if (parts == null) {
@@ -108,7 +107,7 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
         };
     }
 
-    private List<WebSearchResult> parseResponse(String responseBody, int maxResults,
+    private SearchResults parseResponse(String responseBody, int maxResults,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
         if (root == null || !root.isObject() || root.has("error")) {
@@ -116,7 +115,7 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
         }
         JsonNode items = root.get("items");
         if (items == null && "0".equals(root.path("searchInformation").path("totalResults").asString(""))) {
-            return List.of();
+            return SearchResults.empty();
         }
         if (items == null || !items.isArray()) {
             throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);

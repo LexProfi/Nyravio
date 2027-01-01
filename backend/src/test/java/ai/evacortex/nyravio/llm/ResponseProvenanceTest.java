@@ -217,8 +217,40 @@ class ResponseProvenanceTest {
         assertThat(text).hasSizeLessThanOrEqualTo(8192);
         trace.accepted(request(new MessageEntry(LlmRole.TOOL, text, "call", null)), 0);
         var summary = trace.snapshot().summary();
-        assertThat(summary.web()).hasSize(8);
+        assertThat(summary.web()).hasSize(5);
         assertThat(summary.rounds().getFirst().web()).containsExactly(1, 2, 3, 4, 5);
         assertThat(summary.limited()).isFalse();
+    }
+
+    @Test
+    void differentFragmentsRetainTheirOwnCitationsAndRequireDelivery() {
+        var a = new WebSearchResult("First", "https://example.org/", "before");
+        var b = new WebSearchResult("Second", a.url(), "after");
+        String first = trace.format("a", List.of(a));
+        trace.accepted(request(new MessageEntry(LlmRole.TOOL, first, "a", null)), 0);
+        var early = trace.snapshot().summary();
+        String second = trace.format("b", List.of(b, a, b));
+        assertThat(second).startsWith("[2] Second").containsOnlyOnce("after").endsWith(first);
+        trace.accepted(request(new MessageEntry(LlmRole.TOOL, second.split("\n\n")[0], "b", null)), 0);
+        assertThat(early.web()).extracting(ResponseProvenance.Web::content).containsExactly("before");
+        assertThat(trace.snapshot().summary().rounds().getLast().web()).containsExactly(2);
+        trace.accepted(request(new MessageEntry(LlmRole.TOOL, second.substring(0, second.indexOf("after")), "b", null)), 0);
+        assertThat(trace.snapshot().summary().rounds().getLast().web()).isEmpty();
+    }
+
+    @Test
+    void skippedBlocksLeaveSpaceForLaterRoundsAndExhaustionIsLocal() {
+        for (int round = 0; round < 8; round++) {
+            int offset = round * 20;
+            var hits = java.util.stream.IntStream.range(offset, offset + 20).mapToObj(i ->
+                    new WebSearchResult("Ice", "https://station.example/" + i, "x".repeat(1500))).toList();
+            var text = trace.format("call" + round, hits);
+            assertThat(text).startsWith("[" + (1 + round * 5) + "]").hasSizeLessThanOrEqualTo(8192);
+            trace.accepted(request(new MessageEntry(LlmRole.TOOL, text, "call" + round, null)), 0);
+            assertThat(trace.snapshot().summary().rounds().getLast().web()).hasSize(5);
+        }
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> trace.format("last", results("extra")))
+                .isInstanceOfSatisfying(ai.evacortex.nyravio.websearch.SearchFailure.class,
+                        f -> assertThat(f.kind().name()).isEqualTo("SOURCE_LIMIT"));
     }
 }

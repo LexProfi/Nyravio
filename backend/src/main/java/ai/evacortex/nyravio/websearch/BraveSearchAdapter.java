@@ -21,7 +21,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -54,7 +53,7 @@ public class BraveSearchAdapter implements WebSearchProviderAdapter {
     }
 
     @Override
-    public List<WebSearchResult> search(WebSearchRequest request) {
+    public SearchResults search(WebSearchRequest request) {
         if (request.credential() == null || request.credential().isBlank()) {
             log.warn("Brave API credential is not configured; skipping search");
             throw new SearchFailure(SearchFailure.Kind.AUTHORIZATION);
@@ -84,7 +83,7 @@ public class BraveSearchAdapter implements WebSearchProviderAdapter {
         }
     }
 
-    private List<WebSearchResult> parseResponse(String responseBody, int maxResults,
+    private SearchResults parseResponse(String responseBody, int maxResults,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
         if (root == null || !root.isObject() || root.has("error")) {
@@ -92,7 +91,7 @@ public class BraveSearchAdapter implements WebSearchProviderAdapter {
         }
         JsonNode web = root.get("web");
         if ((web == null || web.isNull()) && "search".equals(root.path("type").asString(""))
-                && root.path("query").isObject()) return List.of();
+                && root.path("query").isObject()) return SearchResults.empty();
         if (web == null || !web.isObject()) {
             throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }

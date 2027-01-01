@@ -73,11 +73,11 @@ class WebSearchToolHandlerTest {
                 10, 300, 300, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
         when(webSearchService.search(config, "test query", null, null))
-                .thenReturn(List.of(
+                .thenReturn(new SearchResults(2, List.of(
                         new WebSearchResult("Result A",
                                 "https://a.com", "Content A"),
                         new WebSearchResult("Result B",
-                                "https://b.com", "Content B")));
+                                "https://b.com", "Content B"))));
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "tc-1", "web_search", "{\"query\":\"test query\"}");
@@ -155,7 +155,7 @@ class WebSearchToolHandlerTest {
                 10, 300, 300, true);
         when(webSearchService.resolveConfig()).thenReturn(config);
         when(webSearchService.search(config, "test", null, null))
-                .thenReturn(List.of());
+                .thenReturn(SearchResults.empty());
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "tc-1", "web_search", "{\"query\":\"test\"}");

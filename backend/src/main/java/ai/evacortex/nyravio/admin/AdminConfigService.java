@@ -302,7 +302,7 @@ public class AdminConfigService {
                 search.remove("credential");
             }
             search.remove("pipelineModeEnabled");
-            if (search.path("enabled").asBoolean(false) && search.path("toolModeEnabled").asBoolean(false)) {
+            if (search.path("enabled").asBoolean(false)) {
                 if ("searxng".equalsIgnoreCase(provider)) {
                     if (search.path("selfHostedUrl").asString("").isBlank())
                         throw new ConfigValidationException("Enter a SearXNG base URL");

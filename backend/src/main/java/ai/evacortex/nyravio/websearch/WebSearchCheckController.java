@@ -36,15 +36,18 @@ public class WebSearchCheckController {
     @PostMapping("/api/admin/web-search/check")
     public Check check(@RequestParam String version) {
         var config = service.resolveConfig();
-        if (!config.usable() || settings.readEntry(WebSearchConfig.CONFIG_KEY)
+        if (!config.configured() || settings.readEntry(WebSearchConfig.CONFIG_KEY)
                 .filter(entry -> version.equals(entry.getRevision())).isEmpty()) {
             return new Check(false, "Reload and verify the saved search settings.");
         }
         try {
-            var results = service.search(config, "weather", 1, null);
+            var results = service.check(config);
             return results.isEmpty() ? new Check(false, "No matches. Search could not be verified.")
                     : new Check(true, "Search returned a valid result.");
         } catch (SearchFailure failure) {
+            if (failure.kind() == SearchFailure.Kind.SEARXNG_FORBIDDEN) {
+                return new Check(false, "SearXNG returned 403. Check access permissions and JSON in search.formats.");
+            }
             return new Check(false, failure.getMessage());
         }
     }

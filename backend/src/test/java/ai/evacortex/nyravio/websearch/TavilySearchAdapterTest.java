@@ -72,7 +72,7 @@ class TavilySearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test query", 5, "api-key-123", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         org.mockito.Mockito.verify(endpointValidator).validate("https://api.tavily.com");
         assertThat(results).hasSize(2);
@@ -122,7 +122,7 @@ class TavilySearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         assertThat(results).isEmpty();
     }
@@ -172,7 +172,7 @@ class TavilySearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 100);
 
-        List<WebSearchResult> results = adapter.search(request);
+        List<WebSearchResult> results = adapter.search(request).hits();
 
         assertThat(results).hasSize(1);
         assertThat(results.getFirst().content()).hasSize(100);

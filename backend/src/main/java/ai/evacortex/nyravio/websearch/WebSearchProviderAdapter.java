@@ -14,11 +14,10 @@
  */
 package ai.evacortex.nyravio.websearch;
 
-import java.util.List;
 
 public interface WebSearchProviderAdapter {
 
     String providerName();
 
-    List<WebSearchResult> search(WebSearchRequest request);
+    SearchResults search(WebSearchRequest request);
 }

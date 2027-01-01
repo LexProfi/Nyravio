@@ -22,7 +22,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -66,7 +65,7 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
     }
 
     @Override
-    public List<WebSearchResult> search(WebSearchRequest request) {
+    public SearchResults search(WebSearchRequest request) {
         try {
             if (request.baseUrl() == null || request.baseUrl().isBlank()) {
                 log.warn("SearXNG base URL not configured");
@@ -93,6 +92,7 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
 
             HttpResponse<String> response = request.send(transport, httpRequest, 2_097_152, allowPrivate);
 
+            if (response.statusCode() == 403) throw new SearchFailure(SearchFailure.Kind.SEARXNG_FORBIDDEN);
             SearchFailure.checkStatus(response.statusCode());
 
             return parseResponse(
@@ -103,7 +103,7 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
         }
     }
 
-    private List<WebSearchResult> parseResponse(String responseBody,
+    private SearchResults parseResponse(String responseBody,
                                                  int maxResults,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);

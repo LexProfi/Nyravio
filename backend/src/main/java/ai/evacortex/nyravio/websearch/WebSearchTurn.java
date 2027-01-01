@@ -23,7 +23,7 @@ import java.util.function.Supplier;
 /** Owned by one completion only. Never serialized with the answer. */
 public final class WebSearchTurn {
     private WebSearchConfig bound;
-    private final Map<String, CompletableFuture<List<WebSearchResult>>> queries = new HashMap<>();
+    private final Map<String, CompletableFuture<SearchResults>> queries = new HashMap<>();
     private final Map<String, CompletableFuture<Void>> predecessors = new HashMap<>();
     private final Map<String, CompletableFuture<Void>> finished = new HashMap<>();
 
@@ -60,8 +60,8 @@ public final class WebSearchTurn {
                 .thenApply(ignored -> action.get());
     }
 
-    CompletableFuture<List<WebSearchResult>> once(String query, Supplier<List<WebSearchResult>> work) {
-        var mine = new CompletableFuture<List<WebSearchResult>>();
+    CompletableFuture<SearchResults> once(String query, Supplier<SearchResults> work) {
+        var mine = new CompletableFuture<SearchResults>();
         synchronized (this) {
             var current = queries.get(query);
             if (current != null) return current;

@@ -79,7 +79,7 @@ class SearchHttpContractTest {
                 String provider = adapter.providerName();
                 var request = new WebSearchRequest("Лёд & +", 20, provider.equals("google_cse") ? "test:cx" : "test",
                         provider.equals("searxng") ? "https://search.example" : null, 3, 100);
-                assertThat(adapter.search(request)).containsExactly(new WebSearchResult("Ice", "https://example.org", "summary"));
+                assertThat(adapter.search(request).hits()).containsExactly(new WebSearchResult("Ice", "https://example.org", "summary"));
             }
             assertThat(hosts).containsExactly("api.tavily.com", "api.search.brave.com", "www.googleapis.com", "search.example");
             assertThat(requests).hasSize(4);

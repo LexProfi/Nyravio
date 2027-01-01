@@ -20,7 +20,6 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -64,7 +63,7 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
     }
 
     @Override
-    public List<WebSearchResult> search(WebSearchRequest request) {
+    public SearchResults search(WebSearchRequest request) {
         if (request.credential() == null || request.credential().isBlank()) {
             log.warn("Tavily API credential is not configured; skipping search");
             throw new SearchFailure(SearchFailure.Kind.AUTHORIZATION);
@@ -99,7 +98,7 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
         }
     }
 
-    private List<WebSearchResult> parseResponse(String responseBody, int maxResults,
+    private SearchResults parseResponse(String responseBody, int maxResults,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
         if (root == null || !root.isObject() || root.has("error") || root.has("detail")) {
