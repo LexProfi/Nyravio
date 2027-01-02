@@ -15,7 +15,10 @@
 package ai.evacortex.nyravio.toolserver;
 
 import ai.evacortex.nyravio.admin.AdminConfigService;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
+import ai.evacortex.nyravio.error.ConflictException;
 import ai.evacortex.nyravio.tenant.TenantContext;
+import java.time.Instant;
 import java.util.ArrayList;
 import org.springframework.beans.factory.annotation.Autowired;
 import java.util.Collections;
@@ -37,11 +40,15 @@ public class ToolServerCatalogueService {
     private final ToolServerProperties properties;
     private final McpCredentialCipher credentialCipher;
 
+    private final AdvisoryLockService locks;
+
     @Autowired
     public ToolServerCatalogueService(AdminConfigService adminConfigService,
                                       ObjectMapper objectMapper,
                                       ToolServerProperties properties,
-                                      McpCredentialCipher credentialCipher) {
+                                      McpCredentialCipher credentialCipher,
+                                      AdvisoryLockService locks) {
+        this.locks = locks;
         this.adminConfigService = adminConfigService;
         this.objectMapper = objectMapper;
         this.properties = properties;
@@ -51,7 +58,7 @@ public class ToolServerCatalogueService {
     public ToolServerCatalogueService(AdminConfigService adminConfigService,
                                       ObjectMapper objectMapper,
                                       ToolServerProperties properties) {
-        this(adminConfigService, objectMapper, properties, null);
+        this(adminConfigService, objectMapper, properties, null, null);
     }
 
     @Transactional
@@ -87,6 +94,44 @@ public class ToolServerCatalogueService {
             saveCatalogue(readable, "credential-rotation");
         }
         return List.copyOf(readable);
+    }
+
+    /** The caller must hold the transaction through saveCatalogue, including first insert. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public List<ToolServerConnection> lockCatalogue() {
+        locks.acquireLock(CONFIG_KEY, TenantContext.require());
+        return new ArrayList<>(getCatalogue());
+    }
+
+    /** Merge the probe into the latest catalogue only after network I/O has completed. */
+    @Transactional
+    public void recordHealth(ToolServerConnection probed, HealthStatus status,
+                             Instant checkedAt, String actor) {
+        var rows = lockCatalogue();
+        int index = 0;
+        for (var current : rows) {
+            if (current.id().equals(probed.id())) {
+                rows.set(index, checked(current, probed, status, checkedAt));
+                saveCatalogue(rows, actor);
+                return;
+            }
+            index++;
+        }
+        throw new ToolServerNotFoundException();
+    }
+
+    static ToolServerConnection checked(ToolServerConnection current, ToolServerConnection probed,
+                                        HealthStatus status, Instant checkedAt) {
+        if (!java.util.Objects.equals(current.updatedAt(), probed.updatedAt())
+                || current.credentialVersion() != probed.credentialVersion()
+                || !current.endpoint().equals(probed.endpoint())
+                || !java.util.Objects.equals(current.lastHealthCheck(), probed.lastHealthCheck())) {
+            throw new ConflictException("Server changed during health check. Refresh and check again.");
+        }
+        return new ToolServerConnection(current.id(), current.displayName(), current.protocol(),
+                current.endpoint(), current.auth(), current.enabled(), current.description(),
+                current.writeActionDefault(), current.accessGroups(), current.createdAt(),
+                current.updatedAt(), current.lastModifiedBy(), status, checkedAt, current.credentialVersion());
     }
 
     @Transactional

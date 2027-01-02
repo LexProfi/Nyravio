@@ -27,6 +27,13 @@ import ai.evacortex.nyravio.error.ConflictException;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.toolserver.HealthStatus;
+import ai.evacortex.nyravio.toolserver.ToolServerAdminService;
+import ai.evacortex.nyravio.toolserver.ToolServerCatalogueService;
+import ai.evacortex.nyravio.toolserver.ToolServerNotFoundException;
+import ai.evacortex.nyravio.toolserver.ToolServerProtocol;
+import ai.evacortex.nyravio.toolserver.ToolServerRequest;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -44,6 +51,35 @@ class AdminSettingsPostgresTest extends PostgresIntegrationTestBase {
     @Autowired TenantRepository tenants;
     @Autowired AuditService audit;
     @Autowired ObjectMapper mapper;
+
+    @Autowired ToolServerAdminService tools;
+    @Autowired ToolServerCatalogueService catalogue;
+
+    private ToolServerRequest server(String name) {
+        return new ToolServerRequest(name, ToolServerProtocol.STRUCTURED,
+                "https://example.test/" + name, null, null, null, true, null, null, null);
+    }
+
+    @Test
+    void delayedChecksMergeOnlyIntoUnchangedServers() {
+        String tenant = tenant();
+        var first = tools.createServer(tenant, "owner", server("first"));
+        var second = tools.createServer(tenant, "owner", server("second"));
+        var checked = tools.getServer(first.id());
+        tools.updateServer(tenant, "owner", second.id(), server("renamed"));
+        catalogue.recordHealth(checked, HealthStatus.HEALTHY, Instant.now(), "owner");
+        assertThat(tools.getServer(first.id()).healthStatus()).isEqualTo(HealthStatus.HEALTHY);
+        assertThat(tools.getServer(second.id()).displayName()).isEqualTo("renamed");
+        var pending = tools.getServer(first.id());
+        tools.updateServer(tenant, "owner", first.id(), server("changed"));
+        assertThatThrownBy(() -> catalogue.recordHealth(pending, HealthStatus.HEALTHY, Instant.now(), "owner"))
+                .isInstanceOf(ConflictException.class);
+        assertThat(tools.getServer(first.id()).healthStatus()).isEqualTo(HealthStatus.UNKNOWN);
+        tools.deleteServer(tenant, "owner", first.id());
+        assertThatThrownBy(() -> catalogue.recordHealth(pending, HealthStatus.HEALTHY, Instant.now(), "owner"))
+                .isInstanceOf(ToolServerNotFoundException.class);
+        assertThat(tools.listServers()).hasSize(1);
+    }
 
     private String tenant() {
         String id = UUID.randomUUID().toString();
