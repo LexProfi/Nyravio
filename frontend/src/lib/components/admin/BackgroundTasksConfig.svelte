@@ -616,8 +616,7 @@
 		font-weight: var(--font-weight-medium);
 	}
 
-	.form-input,
-	.form-section :global(.form-textarea) {
+	.form-input {
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
@@ -627,27 +626,18 @@
 		font-size: var(--font-size-sm);
 	}
 
-	.form-input:focus,
-	.form-section :global(.form-textarea):focus {
+	.form-input:focus {
 		outline: none;
 		border-color: var(--color-border-focus);
 		box-shadow: 0 0 0 1px var(--color-border-focus);
 	}
 
-	.form-input::placeholder,
-	.form-section :global(.form-textarea)::placeholder {
+	.form-input::placeholder {
 		color: var(--color-text-disabled);
 	}
 
 	.form-input-narrow {
 		max-width: 160px;
-	}
-
-	.form-section :global(.form-textarea) {
-		resize: vertical;
-		min-height: 5rem;
-		font-family: var(--font-mono);
-		font-size: var(--font-size-xs);
 	}
 
 	.form-actions {

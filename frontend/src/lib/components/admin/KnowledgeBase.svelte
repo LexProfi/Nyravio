@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import Description from './Description.svelte';
 	import { modalFocus } from '#lib/components/modal-focus.ts';
 	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -225,7 +226,7 @@
 							</span>
 						</div>
 						{#if corpus.description}
-							<p class="kb-card-description">{corpus.description}</p>
+							<p class="kb-card-description"><Description text={corpus.description} /></p>
 						{/if}
 						<div class="kb-card-meta">
 							<span>{corpus.fileCount} {corpus.fileCount === 1 ? 'file' : 'files'}</span>
@@ -322,7 +323,7 @@
 			if (!saving) closeForm();
 		}}
 	>
-		<h3 id="kb-form-title" class="kb-dialog-title">New organization collection</h3>
+		<h3 id="kb-form-title" class="kb-dialog-title form-title">New organization collection</h3>
 		<form
 			onsubmit={(e) => {
 				e.preventDefault();
@@ -354,7 +355,7 @@
 					bind:value={formDescription}
 					disabled={saving}></textarea>
 			</div>
-			<div class="kb-form-actions">
+			<div class="kb-form-actions form-actions">
 				<Button variant="secondary" size="sm" type="button" onclick={closeForm} disabled={saving}
 					>Cancel</Button
 				>
@@ -468,27 +469,17 @@
 		margin: 0;
 	}
 
-	.kb-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
 	.kb-card {
 		display: flex;
+		align-items: center;
 		flex-wrap: wrap;
 		gap: var(--space-3);
-		padding: var(--space-3) var(--space-4);
-		background: var(--color-surface);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		transition: border-color var(--duration-fast) var(--ease-out);
+		padding: var(--space-3) var(--space-2);
+		border-bottom: 1px solid var(--color-border-subtle);
 	}
-
 	.kb-card:hover {
-		border-color: var(--color-border-default);
+		background: var(--color-state-hover-bg);
 	}
-
 	.kb-card-disabled {
 		opacity: 0.6;
 	}
@@ -657,7 +648,6 @@
 		inset: 0;
 		background-color: var(--color-overlay);
 		z-index: var(--z-modal);
-		backdrop-filter: blur(var(--blur-sm));
 	}
 
 	.kb-dialog {
@@ -669,10 +659,11 @@
 		transform: translate(-50%, -50%);
 		width: calc(100% - var(--space-8));
 		max-width: 440px;
-		background: var(--color-surface-elevated);
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-lg);
-		padding: var(--space-5);
+		padding: var(--space-4);
 		z-index: calc(var(--z-modal) + 1);
 		display: flex;
 		flex-direction: column;
@@ -699,7 +690,7 @@
 	}
 
 	.kb-form-label {
-		font-size: var(--font-size-sm);
+		font-size: var(--font-size-xs);
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-secondary);
 	}
@@ -709,7 +700,7 @@
 		padding: 0 var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
-		background: var(--color-surface);
+		background: var(--color-surface-elevated);
 		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
 	}
@@ -729,7 +720,7 @@
 		padding: var(--space-2_5) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
-		background: var(--color-surface);
+		background: var(--color-surface-elevated);
 		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
 		resize: vertical;

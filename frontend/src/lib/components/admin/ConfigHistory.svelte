@@ -14,8 +14,11 @@
  -->
 <script lang="ts">
 	import { adminApi } from '#lib/admin/api.ts';
+	import ConfirmDialog from '../ConfirmDialog.svelte';
+
 	import Button from '../Button.svelte';
 	import { toast } from 'svelte-sonner';
+	let confirmation = $state<'reset' | 'replace'>();
 	let {
 		section,
 		dirty,
@@ -54,15 +57,7 @@
 	}
 
 	async function applyReviewed() {
-		if (
-			busy ||
-			!review ||
-			!dirty ||
-			!window.confirm(
-				'Save this draft against the reviewed version? This may replace changes made by another administrator.'
-			)
-		)
-			return;
+		if (busy || !review || !dirty) return;
 		const { revision } = review;
 		review = undefined;
 		busy = true;
@@ -75,7 +70,7 @@
 
 	async function perform(reset = false) {
 		if (busy) return;
-		if (reset && !window.confirm('Remove the saved override and restore server defaults?')) return;
+		if (reset && dirty) return;
 		busy = true;
 		try {
 			if (reset) {
@@ -92,50 +87,99 @@
 	}
 </script>
 
-<div>
-	<Button
-		size="sm"
-		variant="ghost"
-		disabled={busy}
-		onclick={() => (entries ? (entries = undefined) : perform())}
-		>{entries ? 'Hide history' : 'Change history'}</Button
-	>
-	{#if ['web_search', 'speech_to_text', 'image_generation', 'background-tasks', 'personal-memory'].includes(section) && version !== 'absent'}
-		<Button size="sm" variant="ghost" disabled={busy || dirty} onclick={() => perform(true)}
-			>Reset saved settings</Button
-		>
-	{/if}
-	{#if dirty}
+<div class="history">
+	<div class="actions">
 		<Button
 			size="sm"
 			variant="ghost"
 			disabled={busy}
-			onclick={() => (review ? (review = undefined) : compare())}
-			>{review ? 'Hide saved settings' : 'Review saved settings'}</Button
+			onclick={() => (entries ? (entries = undefined) : perform())}
+			>{entries ? 'Hide history' : 'Change history'}</Button
 		>
-		{#if review}
-			<p>Saved snapshot. Review the differences and edit your draft before saving.</p>
-			<pre>{review.text}</pre>
-			{#if review.revision !== version}
-				<Button size="sm" disabled={busy} onclick={applyReviewed}
-					>Save draft against reviewed version</Button
-				>
-			{/if}
+		{#if ['web_search', 'speech_to_text', 'image_generation', 'background-tasks', 'personal-memory'].includes(section) && version !== 'absent'}
+			<Button
+				size="sm"
+				variant="ghost"
+				disabled={busy || dirty}
+				onclick={() => (confirmation = 'reset')}>Reset saved settings</Button
+			>
+		{/if}
+		{#if dirty}
+			<Button
+				size="sm"
+				variant="ghost"
+				disabled={busy}
+				onclick={() => (review ? (review = undefined) : compare())}
+				>{review ? 'Hide saved settings' : 'Review saved settings'}</Button
+			>
+		{/if}
+	</div>
+	{#if dirty && review}
+		<p>Saved snapshot. Review the differences and edit your draft before saving.</p>
+		<pre>{review.text}</pre>
+		{#if review.revision !== version}
+			<Button size="sm" disabled={busy} onclick={() => (confirmation = 'replace')}
+				>Save draft against reviewed version</Button
+			>
 		{/if}
 	{/if}
-	{#if entries}
-		{#each entries as item (item)}<p>
-				{new Date(item.timestamp).toLocaleString()} · {item.action} · {item.actorName ??
-					'Former or system account'}
-			</p>{:else}<p>No recorded changes</p>{/each}
+	{#if entries}<div class="entries">
+			{#each entries as item (item)}<p>
+					{new Date(item.timestamp).toLocaleString()} · {item.action} · {item.actorName ??
+						'Former or system account'}
+				</p>{:else}<p>No recorded changes</p>{/each}
+		</div>
 	{/if}
 </div>
 
+<ConfirmDialog
+	open={!!confirmation}
+	title={confirmation === 'reset' ? 'Restore server defaults?' : 'Replace saved settings?'}
+	message={confirmation === 'reset'
+		? 'This removes the saved override for this section.'
+		: 'This draft will replace the version you reviewed, including changes by other administrators.'}
+	confirmLabel={confirmation === 'reset' ? 'Restore defaults' : 'Replace settings'}
+	oncancel={() => (confirmation = undefined)}
+	onconfirm={() => {
+		const action = confirmation;
+		confirmation = undefined;
+		if (action === 'reset') void perform(true);
+		else if (action === 'replace') void applyReviewed();
+	}}
+/>
+
 <style>
+	.history {
+		min-width: 0;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-sm);
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		justify-content: flex-end;
+	}
+	.entries,
+	pre {
+		max-height: 15rem;
+		overflow: auto;
+		padding: var(--space-2) var(--space-3);
+		background: var(--color-surface-sunken);
+		border-radius: var(--radius-md);
+		font-size: var(--font-size-xs);
+		margin-block: var(--space-2);
+	}
+	.entries p {
+		padding: var(--space-2) 0;
+		margin: 0;
+	}
+	.entries p + p {
+		border-top: 1px solid var(--color-border);
+	}
+
 	pre {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		max-height: 15rem;
-		overflow: auto;
 	}
 </style>

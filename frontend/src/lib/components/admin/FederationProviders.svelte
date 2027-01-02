@@ -266,9 +266,9 @@
 		{#if providers.length === 0}
 			<p class="empty-text">No federation providers configured.</p>
 		{:else}
-			<div class="provider-list">
+			<div class="provider-list catalog-list">
 				{#each providers as provider (provider.id)}
-					<div class="provider-card">
+					<div class="provider-card catalog-row">
 						<div class="provider-header">
 							<div class="provider-info">
 								<span class="provider-name">{provider.providerName}</span>
@@ -291,7 +291,7 @@
 								<span class="meta-item">Client: {provider.clientId}</span>
 							{/if}
 						</div>
-						<div class="provider-actions">
+						<div class="provider-actions catalog-actions">
 							<RowActions edit={() => openEdit(provider)}>
 								<button
 									type="button"
@@ -536,21 +536,6 @@
 		margin: 0;
 	}
 
-	.provider-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-
-	.provider-card {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		padding: var(--space-3);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
 	.provider-header {
 		display: flex;
 		align-items: center;
@@ -598,12 +583,6 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.provider-actions {
-		display: flex;
-		gap: var(--space-3);
-		padding-top: var(--space-1);
 	}
 
 	.action-link {

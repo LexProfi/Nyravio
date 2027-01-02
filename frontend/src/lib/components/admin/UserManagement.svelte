@@ -271,12 +271,6 @@
 			minute: '2-digit'
 		});
 	}
-
-	function roleClass(role: UserRole): string {
-		if (role === 'SYSTEM_ADMIN') return 'badge-system-admin';
-		if (role === 'ADMIN') return 'badge-admin';
-		return 'badge-user';
-	}
 </script>
 
 <div class="users-section">
@@ -289,15 +283,6 @@
 		</div>
 	{:else if page}
 		<div class="section-toolbar">
-			<Button
-				size="sm"
-				onclick={() => {
-					formRole = 'USER';
-					formDisplayName = '';
-					baseline = snapshot();
-					showForm = true;
-				}}>Create user</Button
-			>
 			<div class="toolbar-left">
 				<span class="user-count"
 					>{page.totalElements} user{page.totalElements !== 1 ? 's' : ''}</span
@@ -310,6 +295,15 @@
 					aria-label="Search users"
 				/>
 			</div>
+			<Button
+				size="sm"
+				onclick={() => {
+					formRole = 'USER';
+					formDisplayName = '';
+					baseline = snapshot();
+					showForm = true;
+				}}>Create user</Button
+			>
 		</div>
 
 		{#if filteredUsers.length === 0}
@@ -326,19 +320,27 @@
 							<th>Status</th>
 							<th>MFA</th>
 							<th>Last active</th>
-							<th>Created</th>
 							<th class="actions-col">Actions</th>
 						</tr>
 					</thead>
 					<tbody>
 						{#each filteredUsers as user (user.id)}
-							<tr class:row-disabled={!user.enabled}>
+							<tr>
 								<td data-label="User" class="user-cell">
-									<span class="user-name">{user.displayName}</span>
-									<span class="user-email">{user.email}</span>
+									<div class="identity">
+										<span class="avatar" aria-hidden="true"
+											>{Array.from(user.displayName.trim() || user.email)[0]?.toUpperCase()}</span
+										>
+										<div>
+											<span class="user-name">{user.displayName}</span>
+											<span class="user-email">{user.email}</span>
+										</div>
+									</div>
 								</td>
 								<td data-label="Role">
-									<span class="role-badge {roleClass(user.role)}">{ROLE_LABELS[user.role]}</span>
+									<span class="role-badge" class:privileged={user.role !== 'USER'}
+										>{ROLE_LABELS[user.role]}</span
+									>
 								</td>
 								<td data-label="Status">
 									{#if !user.enabled}
@@ -354,9 +356,10 @@
 										{user.mfaEnabled ? 'On' : 'Off'}
 									</span>
 								</td>
-								<td data-label="Last active" class="date-cell">{formatDateTime(user.lastActive)}</td
-								>
-								<td data-label="Created" class="date-cell">{formatDate(user.createdAt)}</td>
+								<td data-label="Last active" class="date-cell">
+									<span>{formatDateTime(user.lastActive)}</span>
+									<span class="created">Created {formatDate(user.createdAt)}</span>
+								</td>
 								<td data-label="Actions" class="actions-cell">
 									<RowActions edit={() => openEdit(user)}>
 										{#if user.locked}
@@ -386,7 +389,7 @@
 							</tr>
 							{#if instructionsUserId === user.id}
 								<tr>
-									<td colspan="7" class="instructions-row">
+									<td colspan="6" class="instructions-row">
 										{#if instructionsLoading}
 											<Spinner size="sm" />
 										{:else if instructionsError}<span role="alert">{instructionsError}</span>
@@ -462,7 +465,7 @@
 						<div class="form-row">
 							{#if editingUser}<span class="form-label">Email</span>
 								<span class="form-value">{editingUser.email}</span>{:else}
-								<label for="u-email">Email</label><input
+								<label class="form-label" for="u-email">Email</label><input
 									class="form-input"
 									id="u-email"
 									type="email"
@@ -470,7 +473,7 @@
 									required
 									autocomplete="off"
 								/>
-								<label for="u-password">Initial password</label><input
+								<label class="form-label" for="u-password">Initial password</label><input
 									class="form-input"
 									id="u-password"
 									type="password"
@@ -655,101 +658,162 @@
 		background: var(--color-state-hover-bg);
 	}
 
-	.row-disabled {
-		opacity: 0.6;
-	}
-
-	.user-cell {
+	.identity {
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-0_5);
+		align-items: center;
+		gap: var(--space-3);
 	}
-
+	.avatar {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 2rem;
+		height: 2rem;
+		border-radius: var(--radius-full);
+		background: var(--color-accent-subtle-bg);
+		color: var(--color-accent-emphasis);
+		font-weight: var(--font-weight-semibold);
+	}
+	.identity div {
+		min-width: 0;
+	}
+	.user-name,
+	.user-email,
+	.created {
+		display: block;
+	}
 	.user-name {
 		font-weight: var(--font-weight-medium);
+		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
 	}
-
-	.user-email {
-		color: var(--color-text-tertiary);
-		font-size: var(--font-size-xs);
+	.user-email,
+	.created {
+		color: var(--color-text-secondary);
+		margin-top: var(--space-0_5);
 	}
-
 	.role-badge {
-		display: inline-block;
-		padding: var(--space-0_5) var(--space-1_5);
-		border-radius: var(--radius-full);
-		font-size: var(--font-size-xs);
-		font-weight: var(--font-weight-medium);
-		line-height: 1;
-		white-space: nowrap;
-	}
-
-	.badge-system-admin {
-		background: var(--color-feedback-warning-bg);
-		color: var(--color-feedback-warning-fg);
-	}
-
-	.badge-admin {
-		background: var(--color-accent-subtle-bg);
-		color: var(--color-accent);
-	}
-
-	.badge-user {
-		background: var(--color-surface-sunken);
 		color: var(--color-text-secondary);
 	}
-
+	.privileged {
+		color: var(--color-accent-emphasis);
+		font-weight: var(--font-weight-semibold);
+	}
 	.status-badge {
-		display: inline-block;
-		padding: var(--space-0_5) var(--space-1_5);
-		border-radius: var(--radius-full);
-		font-size: var(--font-size-xs);
-		font-weight: var(--font-weight-medium);
-		line-height: 1;
-		white-space: nowrap;
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1_5);
 	}
-
-	.status-active {
-		background: var(--color-feedback-success-bg);
-		color: var(--color-feedback-success-fg);
+	.status-badge::before {
+		content: '';
+		width: 0.4rem;
+		height: 0.4rem;
+		flex: none;
+		border-radius: 50%;
+		background: currentColor;
 	}
-
-	.status-disabled {
-		background: var(--color-surface-sunken);
-		color: var(--color-text-disabled);
-	}
-
-	.status-locked {
-		background: var(--color-feedback-error-bg);
-		color: var(--color-feedback-error-fg);
-	}
-
-	.mfa-indicator {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
-	}
-
+	.status-active,
 	.mfa-on {
 		color: var(--color-feedback-success-fg);
 	}
-
-	.date-cell {
-		white-space: nowrap;
-		color: var(--color-text-tertiary);
+	.status-disabled,
+	.mfa-indicator:not(.mfa-on) {
+		color: var(--color-text-secondary);
 	}
-
-	.actions-col {
+	.status-locked {
+		color: var(--color-feedback-error-fg);
+	}
+	.date-cell {
+		font-variant-numeric: tabular-nums;
+	}
+	.user-table .actions-col,
+	.actions-cell {
 		text-align: right;
 	}
-
-	.actions-cell {
-		display: flex;
-		gap: var(--space-2_5);
-		justify-content: flex-end;
-		flex-wrap: wrap;
+	.user-table th:first-child {
+		width: 30%;
 	}
-
+	.user-table th:nth-child(2) {
+		width: 14%;
+	}
+	.user-table th:nth-child(3) {
+		width: 13%;
+	}
+	.user-table th:nth-child(4) {
+		width: 8%;
+	}
+	.user-table .actions-col {
+		width: 6rem;
+	}
+	@media (pointer: coarse) {
+		.user-table .actions-col {
+			width: 7.5rem;
+		}
+	}
+	@container (max-width:45rem) {
+		.user-table thead {
+			clip-path: inset(50%);
+			overflow: hidden;
+			width: 1px;
+			height: 1px;
+			position: absolute;
+		}
+		.user-table,
+		.user-table tbody {
+			display: block;
+		}
+		.user-table tbody tr {
+			display: grid;
+			grid-template-columns: auto auto 1fr auto;
+			align-items: center;
+			gap: var(--space-2) var(--space-3);
+			padding: var(--space-3) var(--space-1);
+			border-bottom: 1px solid var(--color-border-subtle);
+		}
+		.user-table tbody td {
+			padding: 0;
+			border: 0;
+		}
+		.user-cell {
+			grid-column: 1/4;
+		}
+		.actions-cell {
+			grid-row: 1;
+			grid-column: 4;
+		}
+		.date-cell,
+		td[colspan] {
+			grid-column: 1/-1;
+		}
+		.date-cell {
+			display: flex;
+			flex-wrap: wrap;
+			gap: var(--space-1);
+			color: var(--color-text-secondary);
+		}
+		.created {
+			margin: 0 0 0 auto;
+		}
+		td[data-label='MFA'] {
+			grid-column: 3/-1;
+		}
+		.date-cell::before,
+		td[data-label='MFA']::before {
+			content: attr(data-label) ' ';
+			color: var(--color-text-secondary);
+		}
+	}
+	@container (max-width:28rem) {
+		.avatar {
+			display: none;
+		}
+		.created {
+			flex-basis: 100%;
+		}
+		.user-table tbody tr {
+			column-gap: var(--space-2);
+		}
+	}
 	.action-link {
 		border: none;
 		background: none;
@@ -807,7 +871,8 @@
 		white-space: pre-wrap;
 		word-break: break-word;
 		line-height: var(--leading-relaxed);
-		max-height: 200px;
+		max-height: min(32dvh, 20rem);
+		max-width: 76ch;
 		overflow-y: auto;
 	}
 
@@ -904,6 +969,14 @@
 		box-shadow: 0 0 0 1px var(--color-border-focus);
 	}
 
+	label[for='u-password'] {
+		margin-top: var(--space-2);
+	}
+	.form-hint {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-secondary);
+		margin: 0;
+	}
 	.form-hint-warning {
 		font-size: var(--font-size-xs);
 		color: var(--color-feedback-warning-fg);

@@ -163,6 +163,7 @@
 		clip-path: inset(50%);
 	}
 	.controls {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		gap: var(--space-1);
@@ -190,6 +191,8 @@
 	[popover] {
 		position: fixed;
 		inset: auto;
+		box-shadow: var(--shadow-md);
+		overscroll-behavior: contain;
 		margin: 0;
 		padding: var(--space-1);
 		border: 1px solid var(--color-border);
@@ -208,7 +211,9 @@
 		display: block;
 		text-align: left;
 		width: 100%;
-		min-width: 9rem;
+		min-width: min(11rem, 70vw);
+		min-height: 2.25rem;
+		cursor: pointer;
 		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-sm);
 		color: inherit;
@@ -217,9 +222,15 @@
 	}
 	.controls [popover] :global(button.destructive) {
 		border-top: 1px solid var(--color-border-subtle);
+		margin-top: var(--space-1);
 		color: var(--color-feedback-error-fg);
 	}
-	.controls :global(button:hover) {
+	.controls :global(button:disabled) {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+	.controls :global(button:enabled:hover),
+	.controls > button[aria-expanded='true'] {
 		background: var(--color-state-hover-bg);
 	}
 	.controls :global(button:focus-visible) {

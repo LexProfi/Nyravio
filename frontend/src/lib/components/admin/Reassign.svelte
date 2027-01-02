@@ -57,21 +57,22 @@
 	}
 </script>
 
-<label
-	>Reassign {model.displayName}{model.deleted ? ' (deleted)' : ''}
-	<select class="form-input" bind:value={target} disabled={busy}>
-		<option value="">Choose a connection</option>
-		{#each catalogs.providers.items.filter((p) => p.enabled && String(p.connectionIndex) !== model.providerConnectionId && (!p.allowedModels?.length || p.allowedModels.includes(model.baseModelId))) as p (p.connectionIndex)}
-			<option value={String(p.connectionIndex)}
-				>{connectionLabel(p, catalogs.providers.items)}</option
-			>
-		{/each}
-	</select></label
->
-<Button size="sm" disabled={!selected?.enabled || busy} onclick={() => (confirming = true)}
-	>Reassign</Button
->
-
+<div class="assignment">
+	<label
+		>Reassign {model.displayName}{model.deleted ? ' (deleted)' : ''}
+		<select class="form-input" bind:value={target} disabled={busy}>
+			<option value="">Choose a connection</option>
+			{#each catalogs.providers.items.filter((p) => p.enabled && String(p.connectionIndex) !== model.providerConnectionId && (!p.allowedModels?.length || p.allowedModels.includes(model.baseModelId))) as p (p.connectionIndex)}
+				<option value={String(p.connectionIndex)}
+					>{connectionLabel(p, catalogs.providers.items)}</option
+				>
+			{/each}
+		</select></label
+	>
+	<Button size="sm" disabled={!selected?.enabled || busy} onclick={() => (confirming = true)}
+		>Reassign</Button
+	>
+</div>
 <ConfirmDialog
 	open={confirming}
 	title="Reassign model?"
@@ -87,11 +88,29 @@
 />
 
 <style>
+	.assignment {
+		display: flex;
+		align-items: flex-end;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+		padding-block: var(--space-2);
+		font-size: var(--font-size-sm);
+	}
+
 	select {
+		display: block;
+		margin-top: var(--space-1);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		padding: var(--space-2);
+		color: var(--color-text-primary);
+		background: var(--color-surface-elevated);
 		width: 100%;
 		max-width: 100%;
 	}
 	label {
+		flex: 1 1 14rem;
+		min-width: 0;
 		display: block;
 		overflow-wrap: anywhere;
 	}

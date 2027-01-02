@@ -204,7 +204,7 @@ test.describe('Admin settings — LLM Providers', () => {
 		const adminTab = page.getByRole('tab', { name: /admin/i });
 		await adminTab.click();
 
-		await expect(page.getByText(/LLM Providers/i)).toBeVisible();
+		await expect(page.getByRole('button', { name: /^LLM Providers/i })).toBeVisible();
 	});
 
 	test('expanding LLM Providers shows existing provider', async ({ page }) => {
@@ -655,8 +655,8 @@ test.describe('Admin — config sections checkbox interaction', () => {
 			await expect.poll(() => writes.length).toBe(1);
 			await page.getByRole('button', { name: 'Review saved settings' }).click();
 			await expect(page.locator('.config-panel pre')).toContainText(String(latest));
-			page.once('dialog', (d) => d.accept());
 			await page.getByRole('button', { name: 'Save draft against reviewed version' }).click();
+			await page.getByRole('alertdialog').getByRole('button', { name: 'Replace settings' }).click();
 			await expect.poll(() => writes.length).toBe(2);
 			for (const write of writes) {
 				expect(write[field]).toBe(21);
@@ -731,17 +731,45 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		await save.click();
 		await expect.poll(() => writes).toEqual(['initial', 'initial']);
 		revision = 'newer';
-		page.once('dialog', (d) => d.accept());
 		await replace.click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Replace settings' }).click();
 		await expect(review).toBeVisible();
 		await expect(input).toHaveValue('My draft');
 		await review.click();
 		await input.fill('My draft with edits');
-		page.once('dialog', (d) => d.accept());
 		await replace.click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Replace settings' }).click();
 		await expect.poll(() => writes).toEqual(['initial', 'initial', 'concurrent', 'newer']);
 		await expect(input).toHaveValue('My draft with edits');
 		await expect(review).toBeHidden();
+	});
+	test('template drafts survive navigation, editor expansion and a narrow viewport', async ({
+		page
+	}) => {
+		await page.route('**/api/admin/config/user-preferences', (r) =>
+			r.fulfill({ json: { value: {} } })
+		);
+		await goToAdminAndExpand(page, 'System Prompt');
+		await page.getByText('Personalization templates', { exact: true }).click();
+		const input = page.getByLabel('Concise answers', { exact: true });
+		const draft = 'word'.repeat(500);
+		await input.fill(draft);
+		await page.getByRole('button', { name: 'Expand editor' }).click();
+		await expect(input).toHaveAttribute('rows', '16');
+		await page.getByRole('button', { name: 'Formal tone' }).click();
+		await page.getByLabel('Formal tone', { exact: true }).fill('Formal draft');
+		const jump = page.getByRole('combobox', { name: 'Jump to section' });
+		await jump.selectOption('users');
+		await expect(page.getByRole('button', { name: /^User Management/ })).toBeFocused();
+		await page.setViewportSize({ width: 360, height: 740 });
+		await jump.selectOption('system-prompt');
+		const picker = page.getByRole('combobox', { name: 'Choose template' });
+		await picker.selectOption('verbosity.concise');
+		await expect(input).toHaveValue(draft);
+		await expect(input).toHaveAttribute('rows', '8');
+		expect(await input.evaluate((el) => el.clientWidth)).toBeGreaterThan(220);
+		await picker.selectOption('formality.formal');
+		await expect(page.getByLabel('Formal tone', { exact: true })).toHaveValue('Formal draft');
 	});
 	test('personalization displays a default, saves a custom template and restores inheritance', async ({
 		page
@@ -1184,7 +1212,7 @@ test.describe('Related admin catalogs', () => {
 		await goToAdminAndExpand(page, 'Permission Management');
 		await page.getByText('Group', { exact: true }).click();
 		await expect(page.getByText('No groups available.')).toBeVisible();
-		await page.getByText('Group Management', { exact: true }).click();
+		await page.getByRole('button', { name: /^Group Management/ }).click();
 		await page.getByRole('button', { name: 'Create group' }).click();
 		await page.getByPlaceholder('Group name').fill('Field');
 		await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
@@ -1508,6 +1536,39 @@ test('tenant sharing policy validates whole hours and submits the loaded revisio
 	await expect(page.getByText('Sharing settings saved.')).toBeVisible();
 });
 
+test('narrow group rows use the available width and keep long descriptions readable', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page);
+	await mockAdminEndpoints(page);
+	const description = 'Long description '.repeat(80) + 'Final line';
+	await page.route('**/api/groups', (r) =>
+		r.fulfill({
+			json: [
+				{
+					id: 'one',
+					name: 'Engineering'.repeat(6),
+					description,
+					memberCount: 1,
+					createdAt: '2026-01-01'
+				}
+			]
+		})
+	);
+	await goToAdminAndExpand(page, 'Group Management');
+	const table = page.locator('.group-table');
+	const name = table.locator('.name-cell');
+	await expect(name).toBeVisible();
+	for (const width of [320, 390, 768]) {
+		await page.setViewportSize({ width, height: 720 });
+		expect(await name.evaluate((el) => el.clientWidth)).toBeGreaterThan(120);
+		expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+	}
+	await table.getByRole('button', { name: 'Show more' }).click();
+	await expect(table).toContainText('Final line');
+	await table.getByRole('button', { name: 'Show less' }).click();
+	await expect(table).not.toContainText('Final line');
+});
 test('instructions and keyboard actions stay with the selected user across reversed responses', async ({
 	page
 }) => {
@@ -1538,9 +1599,20 @@ test('instructions and keyboard actions stay with the selected user across rever
 		await page.setViewportSize({ width, height: 720 });
 		await expect(actions).toBeVisible();
 		expect(
+			await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+		).toBeLessThanOrEqual(1);
+		expect(
+			await rows
+				.first()
+				.evaluate(
+					(el) => el.getBoundingClientRect().top - el.closest('table')!.getBoundingClientRect().top
+				)
+		).toBeLessThan(54);
+		expect(
 			await page.locator('.user-table-wrapper').evaluate((el) => el.scrollWidth - el.clientWidth)
 		).toBeLessThanOrEqual(1);
 	}
+	await expect(page.getByRole('columnheader', { name: 'Last active' })).toBeVisible();
 	await actions.focus();
 	await expect(rows.first().getByRole('tooltip')).toHaveText('More actions');
 	await actions.press('Enter');

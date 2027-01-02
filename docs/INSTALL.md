@@ -291,6 +291,8 @@ registered model. Provider charges may apply.
 
 ### Administration
 
+- In **Settings → Admin**, use **Jump to section** to open a section without closing other drafts. Long directories scroll independently of their search and pagination controls.
+- Under **System Prompt → Personalization templates**, choose a preference to edit its instructions. Switching templates keeps your edits. **Save personalization** saves all changes in this section together. **Restore default** removes the selected override when you save, so future server updates apply. A custom language template must include `{language}`.
 - Use **More actions** beside an item for diagnostics, reassignment prerequisites and destructive actions. Open it with Enter or Space. Use arrow keys, Home, End or Escape. Edit stays directly available.
 - In **LLM Providers**, save and enable a connection before browsing its model IDs. Multiple IDs can be selected or entered manually. An empty list leaves the connection unrestricted. Discovery alone does not confirm model capabilities.
 - The image and transcription selectors follow connection edits within the same settings session. After an address change, review the new destination and explicitly select it again. Removing an allowed image size also changes the default if necessary.

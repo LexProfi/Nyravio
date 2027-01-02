@@ -449,9 +449,9 @@
 		{#if providers.length === 0}
 			<p class="empty-text">No LLM providers configured yet.</p>
 		{:else}
-			<div class="provider-list">
+			<div class="provider-list catalog-list">
 				{#each providers as provider (provider.connectionIndex)}
-					<div class="provider-card">
+					<div class="provider-card catalog-row">
 						<div class="provider-header">
 							<div class="provider-info">
 								<span class="provider-type">{PROVIDER_LABELS[provider.providerType]}</span>
@@ -512,7 +512,7 @@
 								}}
 							/>
 						</details>
-						<div class="provider-actions">
+						<div class="provider-actions catalog-actions">
 							<RowActions edit={() => openEdit(provider)}>
 								<button
 									type="button"
@@ -814,23 +814,27 @@
 		tabindex="-1"
 	>
 		<div class="form-card">
-			<h3>{connectionLabel(dependency, providers)}</h3>
+			<h3 class="form-title">{connectionLabel(dependency, providers)}</h3>
 			<p>
 				Active and deleted registrations keep their connections. Reassign these models before
 				deleting the connection. Disabling it makes them unavailable.
 			</p>
 			{#each bound as model (model.id)}<Reassign {model} {catalogs} />{/each}
-			<Button size="sm" onclick={() => (dependency = undefined)}>Cancel</Button>
-			{#if dependency.enabled}<Button
-					size="sm"
-					onclick={() => {
-						if (dependency) void toggleEnabled(dependency);
-						dependency = undefined;
-					}}>Disable connection</Button
-				>{/if}
-			{#if !bound.length}<Button size="sm" onclick={() => dependency && confirmDelete(dependency)}
-					>Delete provider</Button
-				>{/if}
+			<div class="form-actions">
+				<Button size="sm" variant="secondary" onclick={() => (dependency = undefined)}
+					>Cancel</Button
+				>
+				{#if dependency.enabled}<Button
+						size="sm"
+						onclick={() => {
+							if (dependency) void toggleEnabled(dependency);
+							dependency = undefined;
+						}}>Disable connection</Button
+					>{/if}
+				{#if !bound.length}<Button size="sm" onclick={() => dependency && confirmDelete(dependency)}
+						>Delete provider</Button
+					>{/if}
+			</div>
 		</div>
 	</div>{/if}
 <ConfirmDialog
@@ -853,6 +857,8 @@
 		z-index: var(--z-modal, 1000);
 	}
 	.dependency .form-card {
+		font-size: var(--font-size-sm);
+		line-height: var(--leading-relaxed);
 		padding: var(--space-4);
 		max-height: 85vh;
 		overflow: auto;
@@ -906,21 +912,6 @@
 		text-align: center;
 		padding: var(--space-6) 0;
 		margin: 0;
-	}
-
-	.provider-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-
-	.provider-card {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		padding: var(--space-3);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
 	}
 
 	.provider-header {
@@ -1003,12 +994,6 @@
 		background: var(--color-surface-sunken);
 		color: var(--color-text-secondary);
 		line-height: 1.6;
-	}
-
-	.provider-actions {
-		display: flex;
-		gap: var(--space-3);
-		padding-top: var(--space-1);
 	}
 
 	.action-link {

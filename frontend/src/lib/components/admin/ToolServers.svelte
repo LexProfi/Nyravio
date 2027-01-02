@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import Description from './Description.svelte';
 	import RowActions from './RowActions.svelte';
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let baseline = $state('');
@@ -394,9 +395,9 @@
 		{#if servers.length === 0}
 			<p class="empty-text">No tool servers configured.</p>
 		{:else}
-			<div class="server-list">
+			<div class="server-list catalog-list">
 				{#each servers as server (server.id)}{@const check = checks.get(server.id)}
-					<div class="server-card">
+					<div class="server-card catalog-row">
 						<div class="server-header">
 							<div class="server-info">
 								<span
@@ -423,7 +424,7 @@
 						<div class="server-meta">
 							<span class="meta-item">{destination(server.endpoint)}</span>
 							{#if server.description}
-								<span class="meta-item">{server.description}</span>
+								<span class="meta-item"><Description text={server.description} /></span>
 							{/if}
 							<span class="meta-item"
 								>Auth: {server.authStrategy}{server.authCredentialRedacted
@@ -446,7 +447,7 @@
 								>
 							{/if}
 						</div>
-						<div class="server-actions">
+						<div class="server-actions catalog-actions">
 							<RowActions edit={() => openEdit(server)}>
 								<button
 									type="button"
@@ -765,21 +766,6 @@
 		margin: 0;
 	}
 
-	.server-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-
-	.server-card {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		padding: var(--space-3);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
 	.server-header {
 		display: flex;
 		align-items: center;
@@ -838,12 +824,6 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.server-actions {
-		display: flex;
-		gap: var(--space-3);
-		padding-top: var(--space-1);
 	}
 
 	.action-link {

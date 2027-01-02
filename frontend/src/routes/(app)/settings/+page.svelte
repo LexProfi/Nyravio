@@ -198,7 +198,7 @@
 </dialog>
 
 <div class="settings-page">
-	<div class="settings-container">
+	<div class="settings-container" class:admin={activeTab === 'admin'}>
 		<header class="settings-header">
 			<button type="button" class="back-link" onclick={handleBack} aria-label="Back to chat">
 				<svg
@@ -322,6 +322,14 @@
 		margin: 0 auto;
 	}
 
+	.settings-container.admin {
+		max-width: 64rem;
+		padding-top: var(--space-6);
+	}
+	.settings-page:has(> .settings-container.admin) {
+		padding-top: 0;
+		scroll-padding-block: 4rem var(--space-4);
+	}
 	.settings-header {
 		display: flex;
 		flex-wrap: wrap;
