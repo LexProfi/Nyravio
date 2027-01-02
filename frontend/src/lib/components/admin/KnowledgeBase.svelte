@@ -476,6 +476,7 @@
 
 	.kb-card {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-3);
 		padding: var(--space-3) var(--space-4);
 		background: var(--color-surface);
@@ -493,7 +494,7 @@
 	}
 
 	.kb-card-body {
-		flex: 1;
+		flex: 1 1 min(100%, 13rem);
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
@@ -502,6 +503,7 @@
 
 	.kb-card-header {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 	}
@@ -510,9 +512,7 @@
 		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-primary);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.kb-card-badge {
@@ -538,13 +538,12 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 		margin: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.kb-card-meta {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-1);
 		font-size: var(--font-size-xs);
@@ -557,9 +556,10 @@
 
 	.kb-card-actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-1);
-		flex-shrink: 0;
+		max-width: 100%;
 	}
 
 	.kb-toggle {

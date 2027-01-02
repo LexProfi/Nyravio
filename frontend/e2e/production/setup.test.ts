@@ -110,7 +110,9 @@ test('first administrator configures a streaming model in one document', async (
 	await page.locator('.model-card').getByRole('button', { name: 'Edit', exact: true }).click();
 	await page.locator('#m-name').fill('Renamed model');
 	await page.getByRole('dialog').getByText('Save changes').click();
+	await expect(page.locator('.model-card')).toContainText('Renamed model');
 	await expect(page.locator('#bt-local-model')).toContainText('Renamed model');
+	await expect(page.locator('#bt-external-model')).toContainText('Renamed model');
 	await button('Back to chat').click();
 	await button('New chat').click();
 	await button('Select model').click();

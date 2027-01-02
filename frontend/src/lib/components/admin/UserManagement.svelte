@@ -218,14 +218,15 @@
 		}
 	}
 
-	let instructionsError = $state(false);
+	import { HttpError } from '#lib/api/types.ts';
+	let instructionsError = $state('');
 	let instructionRequest = 0;
 	function closeInstructions() {
 		instructionRequest++;
 		instructionsUserId = null;
 		instructionsResult = null;
 		instructionsLoading = false;
-		instructionsError = false;
+		instructionsError = '';
 	}
 	async function handleViewInstructions(user: UserAdminResponse) {
 		closeInstructions();
@@ -238,8 +239,12 @@
 			const result = await adminApi.getUserCustomInstructions(user.id);
 			if (result.userId !== user.id) throw new Error();
 			if (current()) instructionsResult = result;
-		} catch {
-			if (current()) instructionsError = true;
+		} catch (err) {
+			if (current())
+				instructionsError =
+					err instanceof HttpError && err.status === 404
+						? 'Instructions not found or user unavailable.'
+						: 'Could not load instructions.';
 		} finally {
 			if (current()) instructionsLoading = false;
 		}
@@ -301,7 +306,7 @@
 					type="search"
 					class="search-input"
 					bind:value={searchQuery}
-					placeholder="Search by name or email\u2026"
+					placeholder="Search name or email…"
 					aria-label="Search users"
 				/>
 			</div>
@@ -384,9 +389,7 @@
 									<td colspan="7" class="instructions-row">
 										{#if instructionsLoading}
 											<Spinner size="sm" />
-										{:else if instructionsError}<span role="alert"
-												>Could not load instructions.</span
-											>
+										{:else if instructionsError}<span role="alert">{instructionsError}</span>
 											<button type="button" class="action-link" onclick={closeInstructions}
 												>Close</button
 											>{:else if instructionsResult}

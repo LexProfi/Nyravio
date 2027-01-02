@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { flushSync, onDestroy, type Snippet } from 'svelte';
+	import { tick, onDestroy, type Snippet } from 'svelte';
 	let { edit, children }: { edit: () => void; children: Snippet } = $props();
 	let panel: HTMLDivElement, trigger: HTMLButtonElement, tip: HTMLSpanElement;
 	let open = $state(false);
@@ -28,16 +28,20 @@
 		box.style.left = x + 'px';
 		box.style.top = Math.max(6, Math.min(innerHeight - box.offsetHeight - 6, y)) + 'px';
 	}
-	function hint(e: Event) {
+	let hintRevision = 0;
+	async function hint(e: Event) {
 		if (open || !tip.showPopover) return;
 		const button = e.currentTarget as HTMLButtonElement;
-		flushSync(() => {
-			tooltip = button.getAttribute('aria-label') ?? '';
-		});
+		const revision = ++hintRevision;
+		tooltip = button.getAttribute('aria-label') ?? '';
+		// Modal teardown can restore focus during a pending catalogue update.
+		await tick();
+		if (revision !== hintRevision || open || !button.isConnected) return;
 		tip.showPopover();
 		place(tip, button);
 	}
 	function hide() {
+		hintRevision++;
 		tip?.hidePopover?.();
 	}
 	function buttons() {

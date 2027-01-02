@@ -747,7 +747,7 @@
 	}
 	.admin-settings :global(.user-table tbody tr) {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto auto auto;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto auto;
 		align-items: center;
 		border-bottom: 1px solid var(--color-border-subtle);
 		padding: var(--space-2) 0;
@@ -760,15 +760,21 @@
 		grid-column: 1/-1;
 	}
 	.admin-settings :global(.user-table td.actions-cell) {
-		grid-column: 4;
+		grid-column: 5;
 		grid-row: 1/3;
 	}
 	.admin-settings :global(.user-table td.date-cell) {
 		grid-column: span 1;
 		color: var(--color-text-secondary);
 	}
-	.admin-settings :global(.user-table td[data-label='Created']) {
-		grid-column: 2/4;
+	@container (min-width:36.01rem) {
+		.admin-settings :global(.user-table td.user-cell) {
+			grid-column: 1/3;
+		}
+		.admin-settings :global(.user-table td[data-label='MFA']) {
+			grid-row: 2;
+			grid-column: 3/5;
+		}
 	}
 	.admin-settings :global(.user-table td:is(.date-cell, [data-label='MFA'])::before) {
 		content: attr(data-label) ' · ';

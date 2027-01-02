@@ -1613,4 +1613,54 @@ test('collection search keeps the latest result after a slow response', async ({
 	release();
 	await (await late).finished();
 	await expect(page.locator('.kb-card-name')).toHaveText('new');
+	for (const width of [320, 360, 390]) {
+		await page.setViewportSize({ width, height: 720 });
+		const overflow = await page
+			.locator('.kb-card,.kb-card-body,.kb-card-header,.kb-card-meta,.kb-card-actions')
+			.evaluateAll((nodes) =>
+				nodes.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className)
+			);
+		expect(overflow).toEqual([]);
+	}
+});
+
+test('sharing conflicts preserve input and apply only the latest reviewed revision', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page, false, 'ADMIN');
+	await mockAdminEndpoints(page);
+	let revision = 4;
+	const submitted: number[] = [];
+	await page.route('**/api/admin/sharing', (route) => {
+		const policy = {
+			shareEnabled: true,
+			operatorEnabled: true,
+			revision,
+			defaultHours: revision * 10
+		};
+		if (route.request().method() === 'GET') return route.fulfill({ json: policy });
+		const draft = route.request().postDataJSON();
+		submitted.push(draft.revision);
+		if (submitted.length < 3) {
+			revision++;
+			return route.fulfill({ status: 409, json: { message: 'Sharing settings changed.' } });
+		}
+		return route.fulfill({ json: { ...policy, ...draft, revision: revision + 1 } });
+	});
+	await goToAdminAndExpand(page, 'Public sharing');
+	const hours = page.getByLabel('Default lifetime (hours)');
+	await hours.fill('72');
+	await page.getByRole('button', { name: 'Save sharing settings' }).click();
+	for (const current of [50, 60]) {
+		await expect(
+			page.getByText('Server settings · Sharing on · ' + current + ' hours')
+		).toBeVisible();
+		await expect(hours).toHaveValue('72');
+		await page.getByRole('button', { name: 'Review changes' }).click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog).toContainText(current + ' hours');
+		await dialog.getByRole('button', { name: 'Apply changes' }).click();
+	}
+	await expect(page.getByText('Sharing settings saved.')).toBeVisible();
+	expect(submitted).toEqual([4, 5, 6]);
 });
