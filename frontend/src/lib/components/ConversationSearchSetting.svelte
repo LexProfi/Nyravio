@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import SettingsSwitch from './SettingsSwitch.svelte';
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api/client.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
@@ -62,16 +63,13 @@
 			<p role="alert">{error}</p>
 			<Button variant="secondary" size="sm" onclick={() => sync()}>Check again</Button>
 		{:else}
-			<label>
-				<input
-					type="checkbox"
-					aria-describedby="conversation-search-description"
-					disabled={busy || allowed === null}
-					checked={allowed === true}
-					onchange={() => sync(!allowed)}
-				/>
-				Allow conversation search
-			</label>
+			<SettingsSwitch
+				label="Allow conversation search"
+				describedBy="conversation-search-description"
+				disabled={busy || allowed === null}
+				checked={allowed === true}
+				onchange={() => sync(!allowed)}
+			/>
 		{/if}
 	</div>
 </section>
@@ -94,13 +92,6 @@
 		line-height: var(--leading-relaxed);
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
-	}
-	label {
-		font-size: var(--font-size-sm);
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		cursor: pointer;
 	}
 	@container (min-width:48rem) {
 		section {

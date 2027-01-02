@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import SettingsSwitch from './SettingsSwitch.svelte';
 	import SettingsRow from './SettingsRow.svelte';
 	import { onMount } from 'svelte';
 	import {
@@ -35,21 +36,21 @@
 	let showResetConfirm = $state(false);
 
 	const VERBOSITY_OPTIONS = [
-		{ value: 'CONCISE', label: 'Concise', desc: 'Short, to-the-point responses' },
-		{ value: 'BALANCED', label: 'Balanced', desc: 'Default level of detail' },
-		{ value: 'DETAILED', label: 'Detailed', desc: 'Thorough explanations and examples' }
+		{ value: 'CONCISE', label: 'Concise' },
+		{ value: 'BALANCED', label: 'Balanced' },
+		{ value: 'DETAILED', label: 'Detailed' }
 	];
 
 	const FORMALITY_OPTIONS = [
-		{ value: 'CASUAL', label: 'Casual', desc: 'Conversational and friendly' },
-		{ value: 'NEUTRAL', label: 'Neutral', desc: 'Default natural tone' },
-		{ value: 'FORMAL', label: 'Formal', desc: 'Professional and structured' }
+		{ value: 'CASUAL', label: 'Casual' },
+		{ value: 'NEUTRAL', label: 'Neutral' },
+		{ value: 'FORMAL', label: 'Formal' }
 	];
 
 	const CODE_STYLE_OPTIONS = [
-		{ value: 'MINIMAL', label: 'Minimal', desc: 'Omit comments unless requested' },
-		{ value: 'STANDARD', label: 'Standard', desc: 'Default code formatting' },
-		{ value: 'VERBOSE', label: 'Verbose', desc: 'Include thorough comments' }
+		{ value: 'MINIMAL', label: 'Minimal', desc: 'Comments on request' },
+		{ value: 'STANDARD', label: 'Standard', desc: 'Default formatting' },
+		{ value: 'VERBOSE', label: 'Verbose', desc: 'Detailed comments' }
 	];
 
 	const SEND_BEHAVIOR_OPTIONS = [
@@ -66,15 +67,15 @@
 	];
 
 	const MESSAGE_FONT_SIZE_OPTIONS = [
-		{ value: 'SMALL', label: 'Small', desc: 'Compact text for more content on screen' },
-		{ value: 'MEDIUM', label: 'Medium', desc: 'Default reading size' },
-		{ value: 'LARGE', label: 'Large', desc: 'Larger text for easier reading' }
+		{ value: 'SMALL', label: 'Small' },
+		{ value: 'MEDIUM', label: 'Medium' },
+		{ value: 'LARGE', label: 'Large' }
 	];
 
 	const CODE_BLOCK_THEME_OPTIONS = [
-		{ value: 'LIGHT', label: 'Light', desc: 'Light background syntax highlighting' },
-		{ value: 'DARK', label: 'Dark', desc: 'Dark background syntax highlighting' },
-		{ value: 'AUTO', label: 'Auto', desc: 'Match the current interface theme' }
+		{ value: 'LIGHT', label: 'Light' },
+		{ value: 'DARK', label: 'Dark' },
+		{ value: 'AUTO', label: 'Auto' }
 	];
 
 	const THINKING_BLOCK_OPTIONS = [
@@ -244,19 +245,12 @@
 			title="Model selection"
 			description="Control how models are selected for new conversations."
 		>
-			<label class="toggle-row">
-				<input
-					type="checkbox"
-					class="toggle-input"
-					checked={modelStore.autoRoutingEnabled}
-					onchange={handleAutoRoutingChange}
-				/>
-				<span class="toggle-switch"></span>
-				<span class="toggle-content">
-					<span class="toggle-label">Auto-routing</span>
-					<span class="toggle-desc">Let the system pick the best model for each request</span>
-				</span>
-			</label>
+			<SettingsSwitch
+				label="Auto-routing"
+				description="Let the system pick the best model for each request"
+				checked={modelStore.autoRoutingEnabled}
+				onchange={handleAutoRoutingChange}
+			/>
 			{#if !modelStore.autoRoutingEnabled}
 				<div class="default-model-row">
 					<span class="default-model-label">Personal default</span>
@@ -286,7 +280,7 @@
 					value={prefs.customInstructions ?? ''}
 					maxlength={maxChars}
 					oninput={handleInstructionsInput}
-					rows={4}
+					rows={3}
 					aria-label="Custom instructions"></textarea>
 				<span class="char-counter" class:near-limit={charCount > maxChars * 0.9}
 					>{charCount} / {maxChars}</span
@@ -393,45 +387,24 @@
 			title="Chat behavior"
 			description="Configure automatic features in the chat experience."
 		>
-			<label class="toggle-row">
-				<input
-					type="checkbox"
-					class="toggle-input"
-					checked={prefs.autoTitleEnabled ?? true}
-					onchange={handleAutoTitleChange}
-				/>
-				<span class="toggle-switch"></span>
-				<span class="toggle-content">
-					<span class="toggle-label">Auto-title conversations</span>
-					<span class="toggle-desc">Automatically generate a title based on the first message</span>
-				</span>
-			</label>
-			<label class="toggle-row">
-				<input
-					type="checkbox"
-					class="toggle-input"
-					checked={prefs.autoScrollEnabled ?? true}
-					onchange={handleAutoScrollChange}
-				/>
-				<span class="toggle-switch"></span>
-				<span class="toggle-content">
-					<span class="toggle-label">Auto-scroll to new messages</span>
-					<span class="toggle-desc">Automatically scroll down as new content streams in</span>
-				</span>
-			</label>
-			<label class="toggle-row">
-				<input
-					type="checkbox"
-					class="toggle-input"
-					checked={prefs.notificationSound ?? false}
-					onchange={handleNotificationSoundChange}
-				/>
-				<span class="toggle-switch"></span>
-				<span class="toggle-content">
-					<span class="toggle-label">Notification sound</span>
-					<span class="toggle-desc">Play a sound when a response finishes generating</span>
-				</span>
-			</label>
+			<SettingsSwitch
+				label="Auto-title conversations"
+				description="Automatically generate a title based on the first message"
+				checked={prefs.autoTitleEnabled ?? true}
+				onchange={handleAutoTitleChange}
+			/>
+			<SettingsSwitch
+				label="Auto-scroll to new messages"
+				description="Automatically scroll down as new content streams in"
+				checked={prefs.autoScrollEnabled ?? true}
+				onchange={handleAutoScrollChange}
+			/>
+			<SettingsSwitch
+				label="Notification sound"
+				description="Play a sound when a response finishes generating"
+				checked={prefs.notificationSound ?? false}
+				onchange={handleNotificationSoundChange}
+			/>
 		</SettingsRow>
 
 		<div class="reset-section">
@@ -502,7 +475,7 @@
 
 	.instructions-textarea {
 		width: 100%;
-		min-height: 6rem;
+		min-height: 5rem;
 		padding: var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
@@ -556,94 +529,6 @@
 		outline: none;
 		border-color: var(--color-border-focus);
 		box-shadow: 0 0 0 1px var(--color-border-focus);
-	}
-
-	.toggle-row {
-		position: relative;
-		display: flex;
-		align-items: flex-start;
-		gap: var(--space-3);
-		padding: var(--space-2_5) var(--space-3);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		cursor: pointer;
-		transition:
-			border-color var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
-	}
-
-	.toggle-row:hover {
-		border-color: var(--color-border-default);
-		background: var(--color-state-hover-bg);
-	}
-
-	.toggle-input {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
-		white-space: nowrap;
-		border: 0;
-	}
-
-	.toggle-switch {
-		order: 1;
-		margin-left: auto;
-		flex-shrink: 0;
-		position: relative;
-		width: 36px;
-		height: 20px;
-		border-radius: var(--radius-full);
-		background: var(--color-border-default);
-		margin-top: var(--space-0_5);
-		transition: background-color var(--duration-fast) var(--ease-out);
-	}
-
-	.toggle-switch::after {
-		content: '';
-		position: absolute;
-		top: 2px;
-		left: 2px;
-		width: 16px;
-		height: 16px;
-		border-radius: var(--radius-full);
-		background: white;
-		transition: transform var(--duration-fast) var(--ease-out);
-	}
-
-	.toggle-input:checked + .toggle-switch {
-		order: 1;
-		margin-left: auto;
-		background: var(--color-accent-base);
-	}
-
-	.toggle-input:checked + .toggle-switch::after {
-		transform: translateX(16px);
-	}
-
-	.toggle-row:has(.toggle-input:focus-visible) {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 2px;
-	}
-
-	.toggle-content {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-0_5);
-	}
-
-	.toggle-label {
-		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-medium);
-		color: var(--color-text-primary);
-	}
-
-	.toggle-desc {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
 	}
 
 	.default-model-row {

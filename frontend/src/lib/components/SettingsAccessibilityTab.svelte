@@ -127,9 +127,6 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 		margin: 0;
-		padding: var(--space-2) var(--space-3);
-		background: var(--color-surface-sunken);
-		border-radius: var(--radius-md);
 	}
 
 	.note-text {

@@ -154,6 +154,29 @@ test.describe('Chat settings — toggle & radio interactions', () => {
 		await mockRealisticPreferences(page);
 	});
 
+	test('compact choices keep keyboard navigation and a full switch label target', async ({
+		page
+	}) => {
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+		const group = page.getByRole('radiogroup', { name: 'Verbosity' });
+		const concise = group.getByRole('radio', { name: 'Concise' });
+		await concise.click();
+		await concise.press('ArrowRight');
+		await expect(group.getByRole('radio', { name: 'Balanced' })).toBeChecked();
+		await page.setViewportSize({ width: 320, height: 720 });
+		const sound = page.getByRole('checkbox', { name: /Notification sound/ });
+		const row = page.locator('label').filter({ has: sound });
+		await expect(row).toBeVisible();
+		const target = await row.boundingBox();
+		expect(target?.height).toBeGreaterThanOrEqual(44);
+		expect(target?.width).toBeGreaterThan((await sound.boundingBox())!.width);
+		await row.getByText('Notification sound').click();
+		await expect(sound).toBeChecked();
+		await sound.press('Space');
+		await expect(sound).not.toBeChecked();
+	});
+
 	test('language fallback preserves script and can return to Auto', async ({ page }) => {
 		await navigateTo(page, '/settings');
 		await page.getByRole('tab', { name: /chat/i }).click();

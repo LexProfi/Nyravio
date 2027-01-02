@@ -69,9 +69,9 @@
 			label="Theme"
 			value={themeStore.preference}
 			options={[
-				{ value: 'light', label: 'Light', desc: 'Bright interface for well-lit environments' },
-				{ value: 'dark', label: 'Dark', desc: 'Reduced brightness for low-light use' },
-				{ value: 'system', label: 'System', desc: 'Follow your operating system setting' }
+				{ value: 'light', label: 'Light' },
+				{ value: 'dark', label: 'Dark' },
+				{ value: 'system', label: 'System' }
 			]}
 			onchange={(value) => handleThemeChange(value as ThemePreference)}
 		/>
@@ -86,8 +86,8 @@
 			label="Timestamp format"
 			value={displaySettingsStore.timestampFormat}
 			options={[
-				{ value: 'relative', label: 'Relative', desc: 'e.g., "5 minutes ago", "yesterday"' },
-				{ value: 'absolute', label: 'Absolute', desc: 'Full date and time in your locale' }
+				{ value: 'relative', label: 'Relative' },
+				{ value: 'absolute', label: 'Absolute' }
 			]}
 			onchange={(value) => handleTimestampChange(value as TimestampFormat)}
 		/>
@@ -105,12 +105,8 @@
 			label="Sidebar default"
 			value={displaySettingsStore.sidebarDefault}
 			options={[
-				{
-					value: 'expanded',
-					label: 'Expanded',
-					desc: 'Sidebar opens automatically on wide screens'
-				},
-				{ value: 'collapsed', label: 'Collapsed', desc: 'Sidebar starts closed, open manually' }
+				{ value: 'expanded', label: 'Expanded' },
+				{ value: 'collapsed', label: 'Collapsed' }
 			]}
 			onchange={(value) => handleSidebarChange(value as SidebarDefault)}
 		/>
@@ -159,10 +155,6 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 		margin: 0;
-		padding: var(--space-2) var(--space-3);
-		background: var(--color-surface-sunken);
-		border-radius: var(--radius-md);
-		font-family: var(--font-mono);
 	}
 
 	.note-text {

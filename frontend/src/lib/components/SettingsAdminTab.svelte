@@ -316,36 +316,26 @@
 		flex-wrap: wrap;
 	}
 
-	.admin-settings {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
 	.admin-notice {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		padding: var(--space-2_5) var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--color-feedback-warning-bg);
-		border: 1px solid var(--color-feedback-warning-border);
-		color: var(--color-feedback-warning-fg);
+		color: var(--color-text-secondary);
 		font-size: var(--font-size-xs);
 	}
-
-	.admin-section {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-lg);
-		overflow: clip;
+	.admin-notice svg {
+		color: var(--color-feedback-warning-fg);
+		flex: none;
 	}
-
+	.admin-section {
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
 	.section-header {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		width: 100%;
-		padding: var(--space-3) var(--space-4);
+		padding: var(--space-3) var(--space-1);
 		gap: var(--space-3);
 		border: none;
 		background: none;
@@ -393,8 +383,7 @@
 	}
 
 	.section-body {
-		padding: var(--space-4);
-		border-top: 1px solid var(--color-border-subtle);
+		padding: var(--space-1) var(--space-1) var(--space-4);
 	}
 
 	@media (prefers-reduced-motion: reduce) {
@@ -410,7 +399,8 @@
 		align-items: center;
 		flex-wrap: wrap;
 		gap: var(--space-2);
-		margin-block: var(--space-1);
+		padding-block: var(--space-3);
+		border-bottom: 1px solid var(--color-border-subtle);
 		font-size: var(--font-size-sm);
 	}
 	.navigation select {
@@ -428,8 +418,8 @@
 	.navigation button:hover {
 		text-decoration: underline;
 	}
-	.section-header[aria-expanded='true'] {
-		background: var(--color-surface);
+	.section-header[aria-expanded='true'] .chevron {
+		color: var(--color-accent-emphasis);
 	}
 	@container (min-width:46rem) {
 		.section-header-text {
@@ -437,12 +427,6 @@
 			grid-template-columns: 13rem 1fr;
 			align-items: baseline;
 			gap: var(--space-3);
-		}
-	}
-	@container (max-width:32rem) {
-		.section-body,
-		.section-header {
-			padding: var(--space-3);
 		}
 	}
 	.admin-settings :global(.toolbar-left) {

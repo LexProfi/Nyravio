@@ -11,6 +11,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 ### Settings
 
 - Keep search, tabs and content aligned across personal and administrator settings. Preferences use side-by-side descriptions and controls on wide screens and stack on narrow screens.
+- Select preferences inline and toggle chat, notification and conversation search settings by clicking anywhere on the labeled row.
 
 ### Administration
 
