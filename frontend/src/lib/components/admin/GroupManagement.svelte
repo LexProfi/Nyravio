@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import RowActions from './RowActions.svelte';
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let baseline = $state('');
 	function snapshot() {
@@ -272,12 +273,6 @@
 		if (!iso) return '\u2014';
 		return new Date(iso).toLocaleDateString();
 	}
-
-	function truncate(text: string | null, maxLen: number): string {
-		if (!text) return '\u2014';
-		if (text.length <= maxLen) return text;
-		return text.slice(0, maxLen) + '…';
-	}
 </script>
 
 <div class="groups-section">
@@ -322,9 +317,9 @@
 					<tbody>
 						{#each filteredGroups as group (group.id)}
 							<tr>
-								<td class="name-cell">{group.name}</td>
-								<td class="desc-cell">{truncate(group.description, 60)}</td>
-								<td>
+								<td data-label="Group" class="name-cell">{group.name}</td>
+								<td data-label="Description" class="desc-cell">{group.description || '—'}</td>
+								<td data-label="Members">
 									<button
 										type="button"
 										class="member-count-btn"
@@ -335,17 +330,16 @@
 										{group.memberCount}
 									</button>
 								</td>
-								<td class="date-cell">{formatDate(group.createdAt)}</td>
-								<td class="actions-cell">
-									<button type="button" class="action-link" onclick={() => openEdit(group)}
-										>Edit</button
-									>
-									<button
-										type="button"
-										class="action-link destructive"
-										onclick={() => confirmDelete(group)}>Delete</button
-									>
-								</td>
+								<td data-label="Created" class="date-cell">{formatDate(group.createdAt)}</td>
+								<td data-label="Actions" class="actions-cell">
+									<RowActions edit={() => openEdit(group)}>
+										<button
+											type="button"
+											class="action-link destructive"
+											onclick={() => confirmDelete(group)}>Delete</button
+										>
+									</RowActions></td
+								>
 							</tr>
 
 							{#if expandedGroupId === group.id}

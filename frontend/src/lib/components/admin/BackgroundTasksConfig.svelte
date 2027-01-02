@@ -276,7 +276,7 @@
 				{/if}
 
 				<div class="form-row">
-					<label class="form-label" for="bt-local-model">Local task model</label>
+					<label class="form-label" for="bt-local-model">First choice (local task model)</label>
 					<select id="bt-local-model" class="form-input" bind:value={localTaskModel}>
 						{#if localTaskModel && !modelStore.models.some((m) => m.id === localTaskModel) && !unavailable(localTaskModel)}
 							<option value={localTaskModel}>{localTaskModel}</option>
@@ -294,12 +294,15 @@
 							>{modelLabel(localTaskModel)}</small
 						>{/if}
 					<p class="form-hint">
-						First choice for background tasks. Leave empty to use the external task model.
+						Any connection type. Leave empty to use the second choice. A failed request does not
+						switch models.
 					</p>
 				</div>
 
 				<div class="form-row">
-					<label class="form-label" for="bt-external-model">External task model</label>
+					<label class="form-label" for="bt-external-model"
+						>Second choice (external task model)</label
+					>
 					<select id="bt-external-model" class="form-input" bind:value={externalTaskModel}>
 						{#if externalTaskModel && !modelStore.models.some((m) => m.id === externalTaskModel) && !unavailable(externalTaskModel)}
 							<option value={externalTaskModel}>{externalTaskModel}</option>
@@ -317,8 +320,8 @@
 							>{modelLabel(externalTaskModel)}</small
 						>{/if}
 					<p class="form-hint">
-						Used only when the local selection is empty. Leave both empty to use the originating
-						chat model when available.
+						Used only when the first choice is empty. Leave both empty to use the originating chat
+						model when available.
 					</p>
 				</div>
 			</div>
@@ -460,6 +463,9 @@
 
 			<div class="form-section">
 				<h4 class="form-section-title">Image prompt generation</h4>
+				<p class="form-hint">
+					Only for the separate image prompt API. Chat image generation does not use this template.
+				</p>
 
 				<PromptField
 					id="bt-image-prompt"

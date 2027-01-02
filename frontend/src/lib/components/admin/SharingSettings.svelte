@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConfirmDialog from '../ConfirmDialog.svelte';
+	import { registerDraft } from '#lib/admin/drafts.ts';
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api/client.ts';
 	import type { SharingPolicy } from '#lib/chat/types.ts';
@@ -40,8 +42,25 @@
 	onMount(() => {
 		void load();
 	});
-	async function save() {
-		if (!policy || busy) return;
+	let confirming = $state(false);
+	let review = $state<SharingPolicy>();
+	const valid = $derived(Number.isInteger(hours) && hours >= 1 && hours <= 8760);
+	const dirty = $derived(
+		!!policy && (enabled !== policy.shareEnabled || hours !== policy.defaultHours || !!review)
+	);
+	registerDraft(
+		() => dirty,
+		() => save(),
+		() => busy || confirming
+	);
+	async function save(confirmed = false) {
+		const base = review ?? policy;
+		if (!base || busy || !valid || !dirty) return;
+		if (!confirmed && (review || (base.shareEnabled && !enabled))) {
+			confirming = true;
+			return;
+		}
+		confirming = false;
 		busy = true;
 		notice = '';
 		try {
@@ -49,13 +68,29 @@
 				await api.put<SharingPolicy>('/api/admin/sharing', {
 					shareEnabled: enabled,
 					defaultHours: hours,
-					revision: policy.revision
+					revision: base.revision
 				})
 			);
+			review = undefined;
 			notice = 'Sharing settings saved.';
 		} catch {
-			notice = 'Could not save. Check current settings and try again.';
-			await load();
+			notice = 'Save not confirmed. Your draft is preserved.';
+			try {
+				const latest = await api.get<SharingPolicy>('/api/admin/sharing');
+				if (latest.revision !== base.revision) {
+					if (latest.shareEnabled === enabled && latest.defaultHours === hours) {
+						apply(latest);
+						review = undefined;
+						notice = 'Server settings match your draft.';
+					} else {
+						review = latest;
+						notice =
+							'Sharing settings changed. Review the server values before applying your draft.';
+					}
+				}
+			} catch {
+				notice += ' Could not refresh server values.';
+			}
 		} finally {
 			busy = false;
 		}
@@ -80,13 +115,45 @@
 	<p>
 		1–8760 whole hours. The initial default is 168 hours (7 days). Changes apply to future requests.
 	</p>
-	<Button
-		variant="primary"
-		size="sm"
-		disabled={busy || !Number.isInteger(hours) || hours < 1 || hours > 8760}
-		onclick={save}>Save sharing settings</Button
+	<Button variant="primary" size="sm" disabled={busy || !valid || !dirty} onclick={() => save()}
+		>{busy ? 'Saving…' : review ? 'Review changes' : 'Save sharing settings'}</Button
 	>
 {/if}
+{#if review}<p>
+		Server settings · {review.shareEnabled ? 'Sharing on' : 'Sharing off'} · {review.defaultHours} hours
+	</p>
+	<Button
+		size="sm"
+		disabled={busy}
+		onclick={() => {
+			if (review) apply(review);
+			review = undefined;
+			notice = '';
+		}}>Use server settings</Button
+	>{/if}
+{#if !policy && !busy}<Button size="sm" onclick={load}>Retry</Button>{/if}
+<ConfirmDialog
+	open={confirming}
+	title={review ? 'Apply your draft?' : 'Disable public sharing?'}
+	message={(review
+		? 'Replace server settings (' +
+			(review.shareEnabled ? 'on' : 'off') +
+			', ' +
+			review.defaultHours +
+			' hours) with your draft (' +
+			(enabled ? 'on' : 'off') +
+			', ' +
+			hours +
+			' hours). '
+		: '') +
+		((review ?? policy)?.shareEnabled && !enabled
+			? 'All current public links will be revoked. Turning sharing back on will not restore them.'
+			: '')}
+	confirmLabel={enabled ? 'Apply changes' : 'Disable sharing'}
+	variant={enabled ? 'primary' : 'destructive'}
+	onconfirm={() => save(true)}
+	oncancel={() => (confirming = false)}
+/>
 <p role="status">{notice}</p>
 
 <style>

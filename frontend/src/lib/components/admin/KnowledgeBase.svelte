@@ -47,11 +47,18 @@
 		loadList();
 	});
 
+	import { authService } from '#lib/auth/service.svelte.ts';
+	const session = authService.createSessionGuard();
+	let revision = 0;
 	onDestroy(() => {
+		revision++;
 		clearTimeout(searchTimeout);
 	});
 
 	async function loadList(page = 0) {
+		clearTimeout(searchTimeout);
+		const request = ++revision;
+		const current = () => request === revision && session.isValid();
 		loading = true;
 		error = '';
 		try {
@@ -60,17 +67,19 @@
 				size: pageSize,
 				search: searchInput || undefined
 			});
+			if (!current()) return;
 			corpora = result.content;
 			totalPages = result.totalPages;
 			currentPage = result.number;
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load collections';
+			if (current()) error = err instanceof Error ? err.message : 'Failed to load collections';
 		} finally {
-			loading = false;
+			if (current()) loading = false;
 		}
 	}
 
 	function handleSearch() {
+		revision++;
 		clearTimeout(searchTimeout);
 		searchTimeout = setTimeout(() => {
 			loadList(0);

@@ -22,19 +22,20 @@
 	let { model, catalogs }: { model: AdminModelResponse; catalogs: AdminCatalogs } = $props();
 	let target = $state(''),
 		busy = $state(false);
+	import ConfirmDialog from '../ConfirmDialog.svelte';
+	let confirming = $state(false);
+	const selected = $derived(
+		catalogs.providers.items.find((c) => String(c.connectionIndex) === target)
+	);
 	async function move() {
-		const p = catalogs.providers.items.find((c) => String(c.connectionIndex) === target);
+		confirming = false;
+		const p = selected;
 		if (
-			!p ||
+			!p?.enabled ||
 			busy ||
 			!model.providerConnectionId ||
-			!window.confirm(
-				'Route future requests for ' +
-					model.displayName +
-					' to ' +
-					connectionLabel(p, catalogs.providers.items) +
-					'?'
-			)
+			!catalogs.valid() ||
+			(p.allowedModels?.length && !p.allowedModels.includes(model.baseModelId))
 		)
 			return;
 		busy = true;
@@ -67,7 +68,23 @@
 		{/each}
 	</select></label
 >
-<Button size="sm" disabled={!target || busy} onclick={move}>Reassign</Button>
+<Button size="sm" disabled={!selected?.enabled || busy} onclick={() => (confirming = true)}
+	>Reassign</Button
+>
+
+<ConfirmDialog
+	open={confirming}
+	title="Reassign model?"
+	message={'Route future requests for ' +
+		model.displayName +
+		' to ' +
+		(selected ? connectionLabel(selected, catalogs.providers.items) : 'an unavailable connection') +
+		'?'}
+	confirmLabel="Reassign"
+	variant="primary"
+	onconfirm={move}
+	oncancel={() => (confirming = false)}
+/>
 
 <style>
 	select {

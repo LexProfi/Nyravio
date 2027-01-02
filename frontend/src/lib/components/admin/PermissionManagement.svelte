@@ -351,10 +351,10 @@
 						<tbody>
 							{#each grants as grant (grant.id)}
 								<tr>
-									<td class="permission-cell">
+									<td data-label="Permission" class="permission-cell">
 										{PERMISSION_LABELS[grant.permission] ?? grant.permission}
 									</td>
-									<td>
+									<td data-label="Type">
 										<span
 											class="type-badge"
 											class:type-grant={grant.grantType === 'GRANT'}
@@ -363,8 +363,8 @@
 											{grant.grantType}
 										</span>
 									</td>
-									<td class="date-cell">{formatDate(grant.createdAt)}</td>
-									<td class="actions-cell">
+									<td data-label="Created" class="date-cell">{formatDate(grant.createdAt)}</td>
+									<td data-label="Actions" class="actions-cell">
 										<button
 											type="button"
 											class="action-link destructive"

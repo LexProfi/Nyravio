@@ -214,14 +214,15 @@ describe('ImageGenerationConfig', () => {
 		expect(textarea.value).toBe('violence\nnsfw');
 	});
 
-	it('displays allowed sizes as comma-separated text', async () => {
+	it('keeps unsupported saved sizes visible until explicitly removed', async () => {
 		vi.mocked(adminApi.getConfig).mockResolvedValue(FULL_CONFIG);
 		render(ImageGenerationConfig);
 		await waitFor(() => {
 			expect(screen.getByText('Image generation enabled')).toBeTruthy();
 		});
-		const sizesInput = screen.getByLabelText('Allowed sizes') as HTMLInputElement;
-		expect(sizesInput.value).toBe('1024x1024, 1024x1792, 1792x1024');
+		for (const name of ['1024x1024', '1024x1792 (unsupported)', '1792x1024 (unsupported)']) {
+			expect((screen.getByRole('checkbox', { name }) as HTMLInputElement).checked).toBe(true);
+		}
 	});
 });
 
@@ -236,4 +237,19 @@ it('resets extended quality when switching to an older model', async () => {
 	expect(quality.value).toBe('max');
 	await fireEvent.input(model, { target: { value: 'gpt-image-2' } });
 	expect(quality.value).toBe('auto');
+});
+
+it('limits defaults to the checked sizes and retains at least one supported choice', async () => {
+	vi.mocked(adminApi.getConfig).mockRejectedValue(
+		new HttpError(404, { status: 404, message: 'Not Found' })
+	);
+	render(ImageGenerationConfig);
+	const select = (await screen.findByLabelText('Default size')) as HTMLSelectElement;
+	await fireEvent.click(screen.getByRole('checkbox', { name: '1024x1024' }));
+	expect([...select.options].map((o) => o.value)).toEqual(['1024x1536', '1536x1024']);
+	expect(select.value).toBe('1024x1536');
+	await fireEvent.click(screen.getByRole('checkbox', { name: '1024x1536' }));
+	expect((screen.getByRole('checkbox', { name: '1536x1024' }) as HTMLInputElement).disabled).toBe(
+		true
+	);
 });

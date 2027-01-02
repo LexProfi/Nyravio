@@ -50,6 +50,7 @@ import ToolServers from '../admin/ToolServers.svelte';
 function renderServers() {
 	return render(ToolServers, {
 		catalogs: {
+			valid: () => true,
 			groups: { items: [], ensure: vi.fn() }
 		} as unknown as import('#lib/admin/catalogs.ts').AdminCatalogs
 	});
@@ -153,11 +154,11 @@ describe('ToolServers', () => {
 		});
 	});
 
-	it('shows endpoint in meta', async () => {
+	it('shows the origin without private endpoint paths in metadata', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer]);
 		renderServers();
 		await waitFor(() => {
-			expect(screen.getByText('https://tools.example.com/mcp')).toBeTruthy();
+			expect(screen.getByText('https://tools.example.com')).toBeTruthy();
 		});
 	});
 
@@ -330,4 +331,17 @@ describe('ToolServers', () => {
 			expect(screen.getByText('calculate')).toBeTruthy();
 		});
 	});
+});
+
+it('requires replacement before saving a credentialed server at a different endpoint', async () => {
+	vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer]);
+	renderServers();
+	await fireEvent.click(await screen.findByText('Edit'));
+	await fireEvent.input(screen.getByLabelText('Endpoint *'), {
+		target: { value: 'https://other.example.org/mcp' }
+	});
+	expect(screen.getByText('Enter a new credential for the changed destination.')).toBeTruthy();
+	expect((screen.getByText('Save changes').closest('button') as HTMLButtonElement).disabled).toBe(
+		true
+	);
 });

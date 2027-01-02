@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import RowActions from './RowActions.svelte';
 	import { ModelSource } from './model-source.svelte.ts';
 	import ModelBrowser from '#lib/components/admin/ModelBrowser.svelte';
 	import CapacityPreview from '#lib/components/admin/CapacityPreview.svelte';
@@ -517,39 +518,43 @@
 						{/if}
 
 						<div class="model-actions">
-							{#if !model.deleted}<button
-									type="button"
-									class="action-link"
-									onclick={() => openEdit(model)}>Edit</button
-								>{/if}
-							{#if canSetDefault && !model.defaultModel && !model.deleted}
-								<button
-									type="button"
-									class="action-link"
-									onclick={() => handleSetDefault(model)}
-									disabled={settingDefaultId !== null}
-								>
-									{settingDefaultId === model.id ? 'Setting\u2026' : 'Set default'}
-								</button>
-							{/if}
-							{#if !model.deleted}
-								<button type="button" class="action-link" onclick={() => handleTogglePin(model)}>
-									{model.pinned ? 'Unpin' : 'Pin'}
-								</button>
-								<button type="button" class="action-link" onclick={() => handleToggleLock(model)}>
-									{model.locked ? 'Unlock' : 'Lock'}
-								</button>
-							{/if}
-							{#if model.deleted}
+							{#if !model.deleted}<RowActions edit={() => openEdit(model)}>
+									{#if canSetDefault && !model.defaultModel && !model.deleted}
+										<button
+											type="button"
+											class="action-link"
+											onclick={() => handleSetDefault(model)}
+											disabled={settingDefaultId !== null}
+										>
+											{settingDefaultId === model.id ? 'Setting\u2026' : 'Set default'}
+										</button>
+									{/if}
+									{#if !model.deleted}
+										<button
+											type="button"
+											class="action-link"
+											onclick={() => handleTogglePin(model)}
+										>
+											{model.pinned ? 'Unpin' : 'Pin'}
+										</button>
+										<button
+											type="button"
+											class="action-link"
+											onclick={() => handleToggleLock(model)}
+										>
+											{model.locked ? 'Unlock' : 'Lock'}
+										</button>
+									{/if}
+
+									<button
+										type="button"
+										class="action-link destructive"
+										disabled={model.defaultModel && !canSetDefault}
+										onclick={() => confirmDelete(model)}>Delete</button
+									>
+								</RowActions>{:else}
 								<button type="button" class="action-link" onclick={() => handleRestore(model)}
 									>Restore</button
-								>
-							{:else}
-								<button
-									type="button"
-									class="action-link destructive"
-									disabled={model.defaultModel && !canSetDefault}
-									onclick={() => confirmDelete(model)}>Delete</button
 								>
 							{/if}
 						</div>

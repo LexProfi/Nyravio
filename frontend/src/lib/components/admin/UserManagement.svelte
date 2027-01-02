@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import RowActions from './RowActions.svelte';
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let baseline = $state('');
 	function snapshot() {
@@ -79,15 +80,18 @@
 
 	$effect(() => {
 		const query = searchQuery.trim();
+		closeInstructions();
 		const revision = ++sequence;
 		const timer = setTimeout(() => void loadUsers(0, query, revision), query ? 250 : 0);
 		return () => {
 			clearTimeout(timer);
 			sequence++;
+			instructionRequest++;
 		};
 	});
 
 	async function loadUsers(pageNum: number, query = searchQuery.trim(), revision = ++sequence) {
+		closeInstructions();
 		loading = true;
 		error = '';
 		try {
@@ -214,16 +218,30 @@
 		}
 	}
 
-	async function handleViewInstructions(user: UserAdminResponse) {
-		instructionsUserId = user.id;
+	let instructionsError = $state(false);
+	let instructionRequest = 0;
+	function closeInstructions() {
+		instructionRequest++;
+		instructionsUserId = null;
 		instructionsResult = null;
+		instructionsLoading = false;
+		instructionsError = false;
+	}
+	async function handleViewInstructions(user: UserAdminResponse) {
+		closeInstructions();
+		const session = authService.createSessionGuard();
+		const request = instructionRequest;
+		const current = () => request === instructionRequest && session.isValid();
+		instructionsUserId = user.id;
 		instructionsLoading = true;
 		try {
-			instructionsResult = await adminApi.getUserCustomInstructions(user.id);
+			const result = await adminApi.getUserCustomInstructions(user.id);
+			if (result.userId !== user.id) throw new Error();
+			if (current()) instructionsResult = result;
 		} catch {
-			instructionsResult = { userId: user.id, customInstructions: null };
+			if (current()) instructionsError = true;
 		} finally {
-			instructionsLoading = false;
+			if (current()) instructionsLoading = false;
 		}
 	}
 
@@ -310,14 +328,14 @@
 					<tbody>
 						{#each filteredUsers as user (user.id)}
 							<tr class:row-disabled={!user.enabled}>
-								<td class="user-cell">
+								<td data-label="User" class="user-cell">
 									<span class="user-name">{user.displayName}</span>
 									<span class="user-email">{user.email}</span>
 								</td>
-								<td>
+								<td data-label="Role">
 									<span class="role-badge {roleClass(user.role)}">{ROLE_LABELS[user.role]}</span>
 								</td>
-								<td>
+								<td data-label="Status">
 									{#if !user.enabled}
 										<span class="status-badge status-disabled">Disabled</span>
 									{:else if user.locked}
@@ -326,53 +344,57 @@
 										<span class="status-badge status-active">Active</span>
 									{/if}
 								</td>
-								<td>
+								<td data-label="MFA">
 									<span class="mfa-indicator" class:mfa-on={user.mfaEnabled}>
 										{user.mfaEnabled ? 'On' : 'Off'}
 									</span>
 								</td>
-								<td class="date-cell">{formatDateTime(user.lastActive)}</td>
-								<td class="date-cell">{formatDate(user.createdAt)}</td>
-								<td class="actions-cell">
-									<button type="button" class="action-link" onclick={() => openEdit(user)}
-										>Edit</button
-									>
-									{#if user.enabled}
+								<td data-label="Last active" class="date-cell">{formatDateTime(user.lastActive)}</td
+								>
+								<td data-label="Created" class="date-cell">{formatDate(user.createdAt)}</td>
+								<td data-label="Actions" class="actions-cell">
+									<RowActions edit={() => openEdit(user)}>
+										{#if user.locked}
+											<button type="button" class="action-link" onclick={() => handleUnlock(user)}
+												>Unlock</button
+											>
+										{/if}
 										<button
 											type="button"
-											class="action-link destructive"
-											onclick={() => confirmDisable(user)}>Disable</button
+											class="action-link"
+											onclick={() => handleViewInstructions(user)}>Instructions</button
 										>
-									{:else}
-										<button type="button" class="action-link" onclick={() => handleEnable(user)}
-											>Enable</button
-										>
-									{/if}
-									{#if user.locked}
-										<button type="button" class="action-link" onclick={() => handleUnlock(user)}
-											>Unlock</button
-										>
-									{/if}
-									<button
-										type="button"
-										class="action-link"
-										onclick={() => handleViewInstructions(user)}>Instructions</button
-									>
-								</td>
+										{#if user.id !== authService.user?.id}{#if user.enabled}
+												<button
+													type="button"
+													class="action-link destructive"
+													onclick={() => confirmDisable(user)}>Disable</button
+												>
+											{:else}
+												<button type="button" class="action-link" onclick={() => handleEnable(user)}
+													>Enable</button
+												>
+											{/if}
+										{/if}</RowActions
+									></td
+								>
 							</tr>
 							{#if instructionsUserId === user.id}
 								<tr>
 									<td colspan="7" class="instructions-row">
 										{#if instructionsLoading}
 											<Spinner size="sm" />
-										{:else if instructionsResult}
+										{:else if instructionsError}<span role="alert"
+												>Could not load instructions.</span
+											>
+											<button type="button" class="action-link" onclick={closeInstructions}
+												>Close</button
+											>{:else if instructionsResult}
 											<div class="instructions-panel">
 												<div class="instructions-header">
 													<span class="instructions-label">Custom instructions</span>
-													<button
-														type="button"
-														class="action-link"
-														onclick={() => (instructionsUserId = null)}>Close</button
+													<button type="button" class="action-link" onclick={closeInstructions}
+														>Close</button
 													>
 												</div>
 												{#if instructionsResult.customInstructions}

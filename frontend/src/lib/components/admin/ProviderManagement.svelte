@@ -13,6 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import TagList from './TagList.svelte';
+	import ModelBrowser from './ModelBrowser.svelte';
+	import RowActions from './RowActions.svelte';
 	import { connectionLabel, suggested } from '#lib/admin/connection-name.ts';
 	import Reassign from './Reassign.svelte';
 	let alias = $state('');
@@ -233,7 +236,7 @@
 			.split(',')
 			.map((s) => s.trim())
 			.filter(Boolean);
-		return items.length > 0 ? items : undefined;
+		return items.length > 0 ? [...new Set(items)] : undefined;
 	}
 
 	function parseHeaders(val: string): Record<string, string> | undefined {
@@ -510,22 +513,21 @@
 							/>
 						</details>
 						<div class="provider-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(provider)}
-								>Edit</button
-							>
-							<button
-								type="button"
-								class="action-link"
-								onclick={() => handleTest(provider)}
-								disabled={testingIndex === provider.connectionIndex}
-							>
-								{testingIndex === provider.connectionIndex ? 'Testing\u2026' : 'Test connection'}
-							</button>
-							<button
-								type="button"
-								class="action-link destructive"
-								onclick={() => confirmDelete(provider)}>Delete</button
-							>
+							<RowActions edit={() => openEdit(provider)}>
+								<button
+									type="button"
+									class="action-link"
+									onclick={() => handleTest(provider)}
+									disabled={testingIndex === provider.connectionIndex}
+								>
+									{testingIndex === provider.connectionIndex ? 'Testing\u2026' : 'Test connection'}
+								</button>
+								<button
+									type="button"
+									class="action-link destructive"
+									onclick={() => confirmDelete(provider)}>Delete</button
+								>
+							</RowActions>
 						</div>
 
 						{#if testingIndex === provider.connectionIndex}
@@ -661,15 +663,28 @@
 							</label>
 						</div>
 						<div class="form-row">
-							<label class="form-label" for="p-models">Allowed models</label>
-							<input
+							<TagList
 								id="p-models"
-								type="text"
-								class="form-input form-input-mono"
-								bind:value={formAllowedModels}
+								label="Allowed models"
 								placeholder="gpt-4o, gpt-4o-mini, o1"
-							/>
-							<span class="form-hint">Comma-separated model identifiers</span>
+								bind:value={formAllowedModels}
+							/>{#if editingIndex !== null && providers.some((p) => p.connectionIndex === editingIndex && p.baseUrl === formBaseUrl && p.providerType === formProviderType && p.enabled)}
+								<ModelBrowser
+									index={editingIndex}
+									local={formProviderType === 'LOCAL'}
+									multiple
+									selected={formAllowedModels}
+									onpick={(id) => {
+										const items = parseCommaList(formAllowedModels) ?? [];
+										formAllowedModels = (
+											items.includes(id) ? items.filter((v) => v !== id) : [...items, id]
+										).join(', ');
+									}}
+									onlimit={() => {}}
+								/>
+							{:else}<small
+									>Save and enable the connection to browse models. Enter custom IDs above.</small
+								>{/if}
 						</div>
 
 						<!-- Advanced -->
@@ -700,15 +715,12 @@
 							{#if expandedGroups.has('advanced')}
 								<div class="form-group-fields">
 									<div class="form-row">
-										<label class="form-label" for="p-tags">Tags</label>
-										<input
+										<TagList
 											id="p-tags"
-											type="text"
-											class="form-input"
-											bind:value={formTags}
+											label="Tags"
 											placeholder="production, primary"
+											bind:value={formTags}
 										/>
-										<span class="form-hint">Comma-separated labels</span>
 									</div>
 									<div class="form-row">
 										<label class="form-label" for="p-headers">Custom headers</label>
@@ -1142,7 +1154,6 @@
 		color: var(--color-text-disabled);
 	}
 
-	.form-input-mono,
 	.form-textarea-mono {
 		font-family: var(--font-mono);
 	}

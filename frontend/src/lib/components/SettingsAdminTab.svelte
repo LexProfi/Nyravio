@@ -590,7 +590,7 @@
 				class="section-body"
 				hidden={!expandedSections.has('image-generation')}
 			>
-				<ImageGenerationConfig />
+				<ImageGenerationConfig {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -626,7 +626,7 @@
 				class="section-body"
 				hidden={!expandedSections.has('speech-to-text')}
 			>
-				<SpeechToTextConfig />
+				<SpeechToTextConfig {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -708,6 +708,107 @@
 </div>
 
 <style>
+	.admin-settings {
+		container-type: inline-size;
+		overflow-wrap: anywhere;
+	}
+	.admin-settings :global(.server-header),
+	.admin-settings :global(.provider-header) {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.admin-settings :global(.meta-item),
+	.admin-settings :global(.server-info) {
+		min-width: 0;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.admin-settings :global(table:is(.user-table, .group-table, .grants-table, .member-table)) {
+		width: 100%;
+		table-layout: fixed;
+	}
+	.admin-settings
+		:global(table:is(.user-table, .group-table, .grants-table, .member-table) :is(th, td)) {
+		min-width: 0;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.admin-settings :global(.group-table > thead th:first-child) {
+		width: 28%;
+	}
+	.admin-settings :global(.group-table > thead th:last-child) {
+		width: 6rem;
+	}
+	.admin-settings :global(.user-table > thead) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		clip-path: inset(50%);
+	}
+	.admin-settings :global(.user-table tbody tr) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
+		align-items: center;
+		border-bottom: 1px solid var(--color-border-subtle);
+		padding: var(--space-2) 0;
+	}
+	.admin-settings :global(.user-table td) {
+		border: 0;
+		padding: var(--space-1);
+	}
+	.admin-settings :global(.user-table td[colspan]) {
+		grid-column: 1/-1;
+	}
+	.admin-settings :global(.user-table td.actions-cell) {
+		grid-column: 4;
+		grid-row: 1/3;
+	}
+	.admin-settings :global(.user-table td.date-cell) {
+		grid-column: span 1;
+		color: var(--color-text-secondary);
+	}
+	.admin-settings :global(.user-table td[data-label='Created']) {
+		grid-column: 2/4;
+	}
+	.admin-settings :global(.user-table td:is(.date-cell, [data-label='MFA'])::before) {
+		content: attr(data-label) ' · ';
+	}
+	@container (max-width:36rem) {
+		.admin-settings :global(:is(.group-table, .grants-table) > thead) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			clip-path: inset(50%);
+		}
+		.admin-settings :global(:is(.group-table, .user-table, .grants-table) > tbody > tr) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			padding: var(--space-2) 0;
+			border-bottom: 1px solid var(--color-border-subtle);
+		}
+		.admin-settings :global(:is(.group-table, .user-table, .grants-table) > tbody > tr > td) {
+			border: 0;
+			padding: var(--space-1);
+			grid-column: 1/-1;
+		}
+		.admin-settings
+			:global(
+				:is(.group-table, .user-table, .grants-table) > tbody > tr > td:first-child:not([colspan])
+			) {
+			grid-column: 1;
+		}
+		.admin-settings
+			:global(:is(.group-table, .user-table, .grants-table) > tbody > tr > td.actions-cell) {
+			grid-column: 2;
+			grid-row: 1;
+		}
+		.admin-settings :global(td[data-label]:not(:first-child, .actions-cell)::before) {
+			content: attr(data-label) ' · ';
+			color: var(--color-text-secondary);
+		}
+	}
+
 	.admin-settings :global(.form-card) {
 		min-width: 0;
 		max-height: min(85dvh, 100%);

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import RowActions from './RowActions.svelte';
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let baseline = $state('');
 	function snapshot() {
@@ -80,7 +81,7 @@
 	let formEmailAttr = $state('');
 	let formDisplayNameAttr = $state('');
 	let formRoleAttr = $state('');
-	let formDefaultRole = $state('');
+	let formDefaultRole = $state('USER');
 	let formJitProvisioning = $state(false);
 
 	let deleteTargetId = $state<string | null>(null);
@@ -121,7 +122,7 @@
 		formEmailAttr = '';
 		formDisplayNameAttr = '';
 		formRoleAttr = '';
-		formDefaultRole = '';
+		formDefaultRole = 'USER';
 		formJitProvisioning = false;
 	}
 
@@ -148,7 +149,7 @@
 		formEmailAttr = provider.emailAttribute ?? '';
 		formDisplayNameAttr = provider.displayNameAttribute ?? '';
 		formRoleAttr = provider.roleAttribute ?? '';
-		formDefaultRole = provider.defaultRole ?? '';
+		formDefaultRole = provider.defaultRole ?? 'USER';
 		formJitProvisioning = provider.jitProvisioning;
 		baseline = snapshot();
 		showForm = true;
@@ -291,14 +292,13 @@
 							{/if}
 						</div>
 						<div class="provider-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(provider)}
-								>Edit</button
-							>
-							<button
-								type="button"
-								class="action-link destructive"
-								onclick={() => confirmDelete(provider)}>Delete</button
-							>
+							<RowActions edit={() => openEdit(provider)}>
+								<button
+									type="button"
+									class="action-link destructive"
+									onclick={() => confirmDelete(provider)}>Delete</button
+								>
+							</RowActions>
 						</div>
 					</div>
 				{/each}
@@ -457,13 +457,9 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-default-role">Default role</label>
-							<input
-								id="fed-default-role"
-								type="text"
-								class="form-input"
-								bind:value={formDefaultRole}
-								placeholder="USER"
-							/>
+							<select id="fed-default-role" class="form-input" bind:value={formDefaultRole}
+								><option value="USER">User</option><option value="ADMIN">Admin</option></select
+							>
 						</div>
 						<div class="form-row form-row-check">
 							<label class="form-label">
