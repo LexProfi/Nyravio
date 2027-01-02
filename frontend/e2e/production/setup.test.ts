@@ -105,7 +105,7 @@ test('first administrator configures a streaming model in one document', async (
 		)
 	).toBe('Streaming confirmed');
 	await settings();
-	await page.getByText('Background Tasks', { exact: true }).click();
+	await page.getByRole('button', { name: /^Background Tasks/ }).click();
 	await expect(page.locator('#bt-local-model')).toContainText('Browser model');
 	await page.locator('.model-card').getByRole('button', { name: 'Edit', exact: true }).click();
 	await page.locator('#m-name').fill('Renamed model');
