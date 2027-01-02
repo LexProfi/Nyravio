@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) preserves the detailed change history.
 
 ## [Unreleased]
+### Administration
+
+- Compact row actions and responsive directories keep user and group details accessible on narrow screens. Connection selectors follow provider edits without losing configuration drafts.
+- Review conflicting sharing settings before applying changes and confirm public link revocation. Select federation roles, image sizes and transcription formats from supported choices.
+- Keep diagnostics scoped to the checked tool server. Reject stale health updates and prevent saved credentials from following a changed destination. User pagination now has a stable tie-breaker.
+
 ### Image generation
 
 - View generated images inline with per-image loading, download retry, keyboard navigation and touch controls. Details and confirmed actions use the selected image. Editing its prompt prepares a draft.
