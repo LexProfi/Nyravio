@@ -371,6 +371,7 @@
 <div class="tools-tab">
 	<ConversationSearchSetting />
 	<div class="tools-intro">
+		<h2>Personal tool servers</h2>
 		<p class="intro-text">
 			Connect your own tool servers to extend the AI with custom integrations. Personal servers are
 			private to your account.
@@ -394,7 +395,12 @@
 					? 's'
 					: ''}
 			</span>
-			<Button variant="primary" size="sm" onclick={openAdd} disabled={atLimit}>Add server</Button>
+			{#if personalToolServerStore.servers.length}<Button
+					variant="primary"
+					size="sm"
+					onclick={openAdd}
+					disabled={atLimit}>Add server</Button
+				>{/if}
 		</div>
 
 		{#if personalToolServerStore.servers.length === 0}
@@ -830,12 +836,14 @@
 	}
 
 	.tools-intro {
-		padding: var(--space-2_5) var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--color-surface-sunken);
-		border: 1px solid var(--color-border-subtle);
+		border-top: 1px solid var(--color-border-subtle);
+		padding-top: var(--space-4);
 	}
-
+	.tools-intro h2 {
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-semibold);
+		margin-bottom: var(--space-1);
+	}
 	.intro-text {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
@@ -874,7 +882,7 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		padding: var(--space-8) 0;
+		padding: var(--space-4) 0;
 		gap: var(--space-2);
 	}
 
@@ -914,12 +922,15 @@
 	}
 
 	.server-header {
+		gap: var(--space-2);
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 	}
 
 	.server-info {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
@@ -930,9 +941,7 @@
 		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-primary);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 
 	.server-protocol {
@@ -985,20 +994,17 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 		font-family: var(--font-mono);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 
 	.meta-item {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 
 	.server-actions {
+		flex-wrap: wrap;
 		display: flex;
 		gap: var(--space-3);
 		padding-top: var(--space-1);
@@ -1144,13 +1150,16 @@
 	}
 
 	.form-card {
+		min-width: 0;
 		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-lg);
-		padding: var(--space-5);
+		padding: var(--space-4);
 		width: 100%;
 		max-width: 520px;
-		max-height: 80vh;
+		max-height: 85dvh;
+		overscroll-behavior: contain;
+		scroll-padding-block: 4rem 5rem;
 		overflow-y: auto;
 		box-shadow: var(--shadow-lg);
 	}
@@ -1294,6 +1303,7 @@
 	}
 
 	.form-actions {
+		flex-wrap: wrap;
 		display: flex;
 		justify-content: flex-end;
 		gap: var(--space-2);

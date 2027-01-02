@@ -50,26 +50,30 @@
 </script>
 
 <section aria-labelledby="conversation-search-label">
-	<h3 id="conversation-search-label">Search previous conversations</h3>
-	<p id="conversation-search-description">
-		Allow the model to find and read excerpts from your other chats in the same project, or other
-		unassigned chats outside projects. Excerpts are sent to the selected model provider.
-	</p>
-	{#if error}
-		<p role="alert">{error}</p>
-		<Button variant="secondary" size="sm" onclick={() => sync()}>Check again</Button>
-	{:else}
-		<label>
-			<input
-				type="checkbox"
-				aria-describedby="conversation-search-description"
-				disabled={busy || allowed === null}
-				checked={allowed === true}
-				onchange={() => sync(!allowed)}
-			/>
-			Allow conversation search
-		</label>
-	{/if}
+	<div>
+		<h3 id="conversation-search-label">Search previous conversations</h3>
+		<p id="conversation-search-description">
+			Allow the model to find and read excerpts from your other chats in the same project, or other
+			unassigned chats outside projects. Excerpts are sent to the selected model provider.
+		</p>
+	</div>
+	<div>
+		{#if error}
+			<p role="alert">{error}</p>
+			<Button variant="secondary" size="sm" onclick={() => sync()}>Check again</Button>
+		{:else}
+			<label>
+				<input
+					type="checkbox"
+					aria-describedby="conversation-search-description"
+					disabled={busy || allowed === null}
+					checked={allowed === true}
+					onchange={() => sync(!allowed)}
+				/>
+				Allow conversation search
+			</label>
+		{/if}
+	</div>
 </section>
 
 <style>
@@ -82,16 +86,26 @@
 		margin: 0;
 	}
 	h3 {
+		font-weight: var(--font-weight-semibold);
+		margin-bottom: var(--space-1);
 		font-size: var(--font-size-sm);
 	}
 	p {
-		font-size: var(--font-size-sm);
+		line-height: var(--leading-relaxed);
+		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 	}
 	label {
+		font-size: var(--font-size-sm);
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
 		cursor: pointer;
+	}
+	@container (min-width:48rem) {
+		section {
+			grid-template-columns: 30% minmax(0, 1fr);
+			gap: var(--space-6);
+		}
 	}
 </style>

@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) preserves the detailed change history.
 
 ## [Unreleased]
+
+### Settings
+
+- Keep search, tabs and content aligned across personal and administrator settings. Preferences use side-by-side descriptions and controls on wide screens and stack on narrow screens.
+
 ### Administration
 
 - Jump directly to an admin section, scan aligned directory rows and expand long descriptions. Personalization templates now share one expandable editor that retains drafts when switching preferences.

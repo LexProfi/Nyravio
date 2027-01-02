@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import SettingsRow from './SettingsRow.svelte';
 	import { reducedMotionStore, type MotionPreference } from '#lib/stores/reducedMotion.svelte.ts';
 	import { fontScaleStore, type FontScale } from '#lib/stores/fontScale.svelte.ts';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -56,11 +57,10 @@
 </script>
 
 <div class="accessibility-settings">
-	<section class="settings-section">
-		<h2 class="section-label">Reduced motion</h2>
-		<p class="section-description">
-			Control whether animations and transitions are shown throughout the interface.
-		</p>
+	<SettingsRow
+		title="Reduced motion"
+		description="Control whether animations and transitions are shown throughout the interface."
+	>
 		<SettingsRadioGroup
 			name="reducedMotion"
 			label="Reduced motion"
@@ -77,13 +77,12 @@
 			onchange={(value) => handleMotionChange(value as MotionPreference)}
 		/>
 		<p class="status-text" role="status" aria-live="polite">{motionStatusText}</p>
-	</section>
+	</SettingsRow>
 
-	<section class="settings-section">
-		<h2 class="section-label">Font size</h2>
-		<p class="section-description">
-			Adjust the text size across the entire interface. This scales all elements proportionally.
-		</p>
+	<SettingsRow
+		title="Font size"
+		description="Adjust the text size across the entire interface. This scales all elements proportionally."
+	>
 		<SettingsRadioGroup
 			name="fontScale"
 			label="Font size"
@@ -99,7 +98,7 @@
 		<p class="note-text">
 			Font size changes take effect immediately and affect the entire application interface.
 		</p>
-	</section>
+	</SettingsRow>
 
 	<div class="reset-section">
 		<button type="button" class="reset-link" onclick={handleReset}>Reset to defaults</button>
@@ -121,31 +120,7 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-6);
-	}
-
-	.settings-section {
-		border: none;
-		padding: 0;
-		margin: 0;
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-		gap: var(--space-2);
-	}
-
-	.section-label {
-		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-semibold);
-		color: var(--color-text-primary);
-		padding: 0;
-	}
-
-	.section-description {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-		margin: 0;
-		line-height: var(--line-height-relaxed);
+		gap: 0;
 	}
 
 	.status-text {
@@ -161,12 +136,11 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 		margin: 0;
-		font-style: italic;
+		line-height: var(--leading-relaxed);
 	}
 
 	.reset-section {
-		padding-top: var(--space-4);
-		border-top: 1px solid var(--color-border-subtle);
+		padding-top: var(--space-3);
 	}
 
 	.reset-link {

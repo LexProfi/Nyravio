@@ -949,3 +949,35 @@ test.describe('Accessibility settings — interactions', () => {
 		expect(errors).toHaveLength(0);
 	});
 });
+
+test('switching settings tabs keeps the header, search, tabs and panel aligned', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page, false, 'SYSTEM_ADMIN');
+	await navigateTo(page, '/settings');
+	const tabs = page.getByRole('tablist', { name: 'Settings' }).getByRole('tab');
+	await expect(tabs).toHaveCount(10);
+	const bounds = () =>
+		page.locator('.settings-container').evaluate((container) => {
+			const parts = ['.settings-header', '.settings-search', '.settings-tabs', '.settings-panel'];
+			return parts.map((selector) => {
+				const { left, top, width } = container.querySelector(selector)!.getBoundingClientRect();
+				return [left, top, width];
+			});
+		});
+	for (const width of [1440, 1024, 390, 320]) {
+		await page.setViewportSize({ width, height: 800 });
+		await tabs.first().click();
+		await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+		const initial = await bounds();
+		for (const index of width === 1440 ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 9] : [9, 1, 0]) {
+			const tab = tabs.nth(index);
+			await tab.click();
+			await expect(tab).toHaveAttribute('aria-selected', 'true');
+			expect(await bounds()).toEqual(initial);
+			expect(
+				await page.locator('.settings-page').evaluate((el) => el.scrollWidth - el.clientWidth)
+			).toBeLessThanOrEqual(1);
+		}
+	}
+});

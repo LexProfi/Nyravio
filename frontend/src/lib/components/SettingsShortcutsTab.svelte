@@ -223,6 +223,7 @@
 	}
 
 	.shortcuts-header {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: flex-start;
 		justify-content: space-between;
@@ -240,10 +241,7 @@
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
 		margin: var(--space-1) 0 0;
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		flex-wrap: wrap;
+		line-height: var(--leading-relaxed);
 	}
 
 	.reset-all-btn {
@@ -288,6 +286,7 @@
 	}
 
 	.shortcut-row {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -309,6 +308,8 @@
 	}
 
 	.shortcut-actions {
+		flex-wrap: wrap;
+		max-width: 100%;
 		display: flex;
 		gap: var(--space-2);
 		align-items: center;
@@ -316,6 +317,8 @@
 	}
 
 	.shortcut-keys {
+		flex-wrap: wrap;
+		max-width: 100%;
 		display: flex;
 		gap: var(--space-1);
 		align-items: center;
@@ -376,6 +379,7 @@
 	}
 
 	.conflict-bar {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
@@ -420,5 +424,29 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 		box-shadow: 0 1px 0 var(--color-border-subtle);
+	}
+	@container (min-width:48rem) {
+		.shortcut-group {
+			display: grid;
+			grid-template-columns: 30% minmax(0, 1fr);
+			gap: var(--space-6);
+			align-items: start;
+		}
+		.group-title {
+			padding-top: var(--space-3);
+			font-size: var(--font-size-sm);
+			text-transform: none;
+			letter-spacing: normal;
+			color: var(--color-text-primary);
+		}
+	}
+	@container (max-width:32rem) {
+		.shortcut-row {
+			padding: var(--space-2);
+			gap: var(--space-1);
+		}
+		.shortcut-actions {
+			margin-left: auto;
+		}
 	}
 </style>

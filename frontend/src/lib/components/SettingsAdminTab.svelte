@@ -446,6 +446,8 @@
 		}
 	}
 	.admin-settings :global(.toolbar-left) {
+		display: flex;
+		align-items: center;
 		flex-wrap: wrap;
 		flex: 1 1 15rem;
 		gap: var(--space-2);
@@ -533,37 +535,6 @@
 		line-height: var(--leading-relaxed);
 		max-width: 76ch;
 	}
-	.admin-settings :global(:is(.form-overlay, .dependency) .form-card),
-	.admin-settings :global(.kb-dialog) {
-		overscroll-behavior: contain;
-		scroll-padding-block: 4rem 5rem;
-		padding: var(--space-4);
-	}
-	.admin-settings :global(:is(.form-overlay, .dependency, .kb-dialog) .form-title),
-	.admin-settings :global(:is(.form-overlay, .dependency, .kb-dialog) .form-actions) {
-		position: sticky;
-		z-index: 2;
-		background: var(--color-surface);
-		margin-inline: calc(-1 * var(--space-4));
-		padding: var(--space-3) var(--space-4);
-	}
-	.admin-settings :global(:is(.form-overlay, .dependency, .kb-dialog) .form-title) {
-		top: calc(-1 * var(--space-4));
-		margin-top: calc(-1 * var(--space-4));
-		border-bottom: 1px solid var(--color-border-subtle);
-	}
-	.admin-settings :global(:is(.form-overlay, .dependency, .kb-dialog) .form-actions) {
-		bottom: calc(-1 * var(--space-4));
-		margin-bottom: calc(-1 * var(--space-4));
-		border-top: 1px solid var(--color-border-subtle);
-	}
-	@media (max-height: 30rem) {
-		.admin-settings :global(:is(.form-overlay, .dependency, .kb-dialog) .form-title),
-		.admin-settings :global(:is(.form-overlay, .dependency, .kb-dialog) .form-actions) {
-			position: static;
-		}
-	}
-
 	@container (min-width:36.01rem) {
 		.admin-settings :global(:is(.group-table, .grants-table) > thead) {
 			position: sticky;

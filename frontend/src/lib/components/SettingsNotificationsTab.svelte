@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import SettingsRow from './SettingsRow.svelte';
 	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 	import { onMount } from 'svelte';
 
@@ -51,10 +52,10 @@
 		class="notifications-content"
 		class:visually-hidden={preferencesStore.isLoading && !preferencesStore.loaded}
 	>
-		<section class="settings-section">
-			<h2 class="section-label">Notification categories</h2>
-			<p class="section-description">Choose which types of notifications you want to receive.</p>
-
+		<SettingsRow
+			title="Notification categories"
+			description="Choose which types of notifications you want to receive."
+		>
 			<label class="toggle-row">
 				<input
 					type="checkbox"
@@ -102,7 +103,7 @@
 					>
 				</span>
 			</label>
-		</section>
+		</SettingsRow>
 
 		{#if preferencesStore.saveError}
 			<div class="save-error" role="alert">
@@ -121,7 +122,7 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-6);
+		gap: 0;
 	}
 
 	.notifications-content {
@@ -143,31 +144,8 @@
 		color: var(--color-text-tertiary);
 	}
 
-	.settings-section {
-		border: none;
-		padding: 0;
-		margin: 0;
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-		gap: var(--space-2);
-	}
-
-	.section-label {
-		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-semibold);
-		color: var(--color-text-primary);
-		padding: 0;
-	}
-
-	.section-description {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-		margin: 0;
-		line-height: var(--line-height-relaxed);
-	}
-
 	.toggle-row {
+		position: relative;
 		display: flex;
 		align-items: flex-start;
 		gap: var(--space-3);
@@ -198,6 +176,8 @@
 	}
 
 	.toggle-switch {
+		order: 1;
+		margin-left: auto;
 		flex-shrink: 0;
 		position: relative;
 		width: 36px;
@@ -221,6 +201,8 @@
 	}
 
 	.toggle-input:checked + .toggle-switch {
+		order: 1;
+		margin-left: auto;
 		background: var(--color-accent-base);
 	}
 

@@ -360,10 +360,12 @@
 
 	<!-- Data Export -->
 	<div class="settings-section">
-		<h2 class="section-title">Export your data</h2>
-		<p class="section-desc">
-			Download a copy of your account data including profile, preferences, and settings.
-		</p>
+		<div>
+			<h2 class="section-title">Export your data</h2>
+			<p class="section-desc">
+				Download a copy of your account data including profile, preferences, and settings.
+			</p>
+		</div>
 		<div>
 			<Button variant="secondary" size="sm" loading={isExporting} onclick={handleExportData}>
 				Export data
@@ -373,11 +375,13 @@
 
 	<!-- Account Deletion -->
 	<div class="settings-section">
-		<h2 class="section-title danger-title">Delete account</h2>
-		<p class="section-desc">
-			Permanently delete your account and all associated data. This action has a 30-day grace period
-			during which your account can be recovered.
-		</p>
+		<div>
+			<h2 class="section-title danger-title">Delete account</h2>
+			<p class="section-desc">
+				Permanently delete your account and all associated data. This action has a 30-day grace
+				period during which your account can be recovered.
+			</p>
+		</div>
 		{#if !showDeleteConfirm}
 			<div>
 				<Button variant="destructive" size="sm" onclick={() => (showDeleteConfirm = true)}>
@@ -441,7 +445,7 @@
 	.settings-sections {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-8);
+		gap: 0;
 	}
 
 	.settings-section {
@@ -451,6 +455,7 @@
 	}
 
 	.section-header {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: flex-start;
 		justify-content: space-between;
@@ -458,14 +463,15 @@
 	}
 
 	.section-title {
-		font-size: var(--font-size-base);
+		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-semibold);
 		color: var(--color-text-primary);
 		margin: 0;
 	}
 
 	.section-desc {
-		font-size: var(--font-size-sm);
+		font-size: var(--font-size-xs);
+		line-height: var(--leading-relaxed);
 		color: var(--color-text-secondary);
 		margin: var(--space-1) 0 0;
 	}
@@ -474,7 +480,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-		max-width: 360px;
+		max-width: 28rem;
+		min-width: 0;
 	}
 
 	.form-error {
@@ -499,6 +506,8 @@
 	}
 
 	.field-input {
+		width: 100%;
+		min-width: 0;
 		height: var(--space-10);
 		padding: 0 var(--space-3);
 		border: 1px solid var(--color-border-default);
@@ -532,24 +541,25 @@
 	}
 
 	.session-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
+		max-height: min(50dvh, 24rem);
+		overflow: auto;
+		scrollbar-width: thin;
+		border-block: 1px solid var(--color-border-subtle);
 	}
 
 	.session-row {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-3);
-		padding: var(--space-3) var(--space-4);
-		background: var(--color-surface);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
+		padding: var(--space-2) var(--space-3);
 	}
 
+	.session-row + .session-row {
+		border-top: 1px solid var(--color-border-subtle);
+	}
 	.session-current {
-		border-color: var(--color-accent-base);
 		background: var(--color-accent-subtle-bg);
 	}
 
@@ -561,6 +571,7 @@
 	}
 
 	.session-device {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
@@ -579,6 +590,7 @@
 	}
 
 	.session-meta {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: var(--space-1);
@@ -594,11 +606,35 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-		max-width: 360px;
+		max-width: 28rem;
+		min-width: 0;
 	}
 
 	.delete-confirm-actions {
+		flex-wrap: wrap;
 		display: flex;
 		gap: var(--space-2);
+	}
+
+	.settings-section {
+		padding-block: var(--space-4);
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	.settings-section:first-child {
+		padding-top: var(--space-1);
+	}
+	.password-form :global(button) {
+		align-self: flex-start;
+	}
+	@container (min-width:48rem) {
+		.settings-section {
+			display: grid;
+			grid-template-columns: 30% minmax(0, 1fr);
+			gap: var(--space-6);
+			align-items: start;
+		}
+		.section-header {
+			flex-direction: column;
+		}
 	}
 </style>

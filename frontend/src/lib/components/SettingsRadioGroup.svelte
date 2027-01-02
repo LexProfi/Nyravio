@@ -53,18 +53,21 @@
 <style>
 	.radio-group {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
 		gap: var(--space-1_5);
 		min-width: 0;
 	}
 
+	.radio-group:has(.radio-option:nth-child(4):last-child) {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(12rem, 45%)), 1fr));
+	}
 	.radio-option {
 		display: flex;
 		align-items: flex-start;
-		gap: var(--space-3);
+		gap: var(--space-2);
 		min-width: 0;
 		min-height: var(--space-11);
-		padding: var(--space-2_5) var(--space-3);
+		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-md);
 		background: transparent;

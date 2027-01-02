@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import SettingsRow from './SettingsRow.svelte';
 	import { onMount } from 'svelte';
 	import {
 		preferencesStore,
@@ -239,9 +240,10 @@
 		class="chat-settings-content"
 		class:visually-hidden={preferencesStore.isLoading && !preferencesStore.loaded}
 	>
-		<section class="settings-section">
-			<h2 class="section-label">Model selection</h2>
-			<p class="section-description">Control how models are selected for new conversations.</p>
+		<SettingsRow
+			title="Model selection"
+			description="Control how models are selected for new conversations."
+		>
 			<label class="toggle-row">
 				<input
 					type="checkbox"
@@ -268,15 +270,14 @@
 					{/if}
 				</div>
 			{/if}
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Custom instructions</h2>
-			<p class="section-description">
-				{#if prefs.customInstructionsEnabled === false}Your organization has disabled custom
-					instructions. Saved instructions are inactive.{:else}Personal instructions apply across
-					chats unless conversation instructions replace them.{/if}
-			</p>
+		<SettingsRow
+			title="Custom instructions"
+			description={prefs.customInstructionsEnabled === false
+				? 'Your organization has disabled custom instructions. Saved instructions are inactive.'
+				: 'Personal instructions apply across chats unless conversation instructions replace them.'}
+		>
 			<div class="textarea-wrapper">
 				<textarea
 					class="instructions-textarea"
@@ -291,11 +292,9 @@
 					>{charCount} / {maxChars}</span
 				>
 			</div>
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Verbosity</h2>
-			<p class="section-description">How detailed should responses be?</p>
+		<SettingsRow title="Verbosity" description="How detailed should responses be?">
 			<SettingsRadioGroup
 				name="verbosity"
 				label="Verbosity"
@@ -303,11 +302,9 @@
 				options={VERBOSITY_OPTIONS}
 				onchange={(value) => handleVerbosityChange(value as Verbosity)}
 			/>
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Formality</h2>
-			<p class="section-description">What tone should the AI use?</p>
+		<SettingsRow title="Formality" description="What tone should the AI use?">
 			<SettingsRadioGroup
 				name="formality"
 				label="Formality"
@@ -315,11 +312,9 @@
 				options={FORMALITY_OPTIONS}
 				onchange={(value) => handleFormalityChange(value as Formality)}
 			/>
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Code style</h2>
-			<p class="section-description">How should code responses be formatted?</p>
+		<SettingsRow title="Code style" description="How should code responses be formatted?">
 			<SettingsRadioGroup
 				name="codeStyle"
 				label="Code style"
@@ -327,15 +322,13 @@
 				options={CODE_STYLE_OPTIONS}
 				onchange={(value) => handleCodeStyleChange(value as CodeStyle)}
 			/>
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Response language</h2>
-			<p class="section-description" id="response-language-help">
-				Auto follows your request and keeps the conversation language for short replies. Set a
-				fallback language tag for ambiguous conversations. You can always request a different
-				language for a reply or document.
-			</p>
+		<SettingsRow
+			title="Response language"
+			description="Auto follows your request and keeps the conversation language for short replies. Set a fallback for ambiguous requests."
+			descriptionId="response-language-help"
+		>
 			<input
 				type="text"
 				class="language-input"
@@ -348,11 +341,12 @@
 				oninput={handleLanguageInput}
 				aria-label="Response language"
 			/>
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Send behavior</h2>
-			<p class="section-description">How pressing Enter works in the message composer.</p>
+		<SettingsRow
+			title="Send behavior"
+			description="How pressing Enter works in the message composer."
+		>
 			<SettingsRadioGroup
 				name="sendBehavior"
 				label="Send behavior"
@@ -360,11 +354,9 @@
 				options={SEND_BEHAVIOR_OPTIONS}
 				onchange={(value) => handleSendBehaviorChange(value as SendBehavior)}
 			/>
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Message font size</h2>
-			<p class="section-description">Text size in chat messages.</p>
+		<SettingsRow title="Message font size" description="Text size in chat messages.">
 			<SettingsRadioGroup
 				name="messageFontSize"
 				label="Message font size"
@@ -372,11 +364,9 @@
 				options={MESSAGE_FONT_SIZE_OPTIONS}
 				onchange={(value) => handleMessageFontSizeChange(value as MessageFontSize)}
 			/>
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Code block theme</h2>
-			<p class="section-description">Syntax highlighting theme for code blocks.</p>
+		<SettingsRow title="Code block theme" description="Syntax highlighting theme for code blocks.">
 			<SettingsRadioGroup
 				name="codeBlockTheme"
 				label="Code block theme"
@@ -384,11 +374,12 @@
 				options={CODE_BLOCK_THEME_OPTIONS}
 				onchange={(value) => handleCodeBlockThemeChange(value as CodeBlockTheme)}
 			/>
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Thinking block display</h2>
-			<p class="section-description">Default behavior for AI reasoning blocks.</p>
+		<SettingsRow
+			title="Thinking block display"
+			description="Default behavior for AI reasoning blocks."
+		>
 			<SettingsRadioGroup
 				name="thinkingBlockDefault"
 				label="Thinking block display"
@@ -396,11 +387,12 @@
 				options={THINKING_BLOCK_OPTIONS}
 				onchange={(value) => handleThinkingBlockDefaultChange(value as ThinkingBlockDefault)}
 			/>
-		</section>
+		</SettingsRow>
 
-		<section class="settings-section">
-			<h2 class="section-label">Chat behavior</h2>
-			<p class="section-description">Configure automatic features in the chat experience.</p>
+		<SettingsRow
+			title="Chat behavior"
+			description="Configure automatic features in the chat experience."
+		>
 			<label class="toggle-row">
 				<input
 					type="checkbox"
@@ -440,7 +432,7 @@
 					<span class="toggle-desc">Play a sound when a response finishes generating</span>
 				</span>
 			</label>
-		</section>
+		</SettingsRow>
 
 		<div class="reset-section">
 			<button type="button" class="reset-link" onclick={handleReset}>Reset to defaults</button>
@@ -473,7 +465,7 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-6);
+		gap: 0;
 	}
 
 	.chat-settings-content {
@@ -502,30 +494,6 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 		margin: 0;
-	}
-
-	.settings-section {
-		border: none;
-		padding: 0;
-		margin: 0;
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-		gap: var(--space-2);
-	}
-
-	.section-label {
-		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-semibold);
-		color: var(--color-text-primary);
-		padding: 0;
-	}
-
-	.section-description {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-		margin: 0;
-		line-height: var(--leading-relaxed);
 	}
 
 	.textarea-wrapper {
@@ -622,6 +590,8 @@
 	}
 
 	.toggle-switch {
+		order: 1;
+		margin-left: auto;
 		flex-shrink: 0;
 		position: relative;
 		width: 36px;
@@ -645,6 +615,8 @@
 	}
 
 	.toggle-input:checked + .toggle-switch {
+		order: 1;
+		margin-left: auto;
 		background: var(--color-accent-base);
 	}
 
@@ -694,7 +666,7 @@
 
 	.default-model-none {
 		color: var(--color-text-disabled);
-		font-style: italic;
+		line-height: var(--leading-relaxed);
 	}
 
 	.clear-default-btn {
@@ -717,8 +689,7 @@
 	}
 
 	.reset-section {
-		padding-top: var(--space-4);
-		border-top: 1px solid var(--color-border-subtle);
+		padding-top: var(--space-3);
 	}
 
 	.reset-link {

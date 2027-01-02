@@ -136,15 +136,19 @@ assert(
 	!radioGroup.includes('position: absolute;'),
 	'Settings radios must remain in normal document flow'
 );
-const display = read('src/lib/components/SettingsDisplayTab.svelte');
+const settingsRow = read('src/lib/components/SettingsRow.svelte');
 assert(
-	display.includes('<section class="settings-section">'),
-	'Settings sections must avoid unstable fieldset flex layout'
+	settingsRow.includes('<section class="settings-section">'),
+	'Settings rows must use a section for their layout'
 );
-assert(
-	!display.includes('<fieldset class="settings-section">'),
-	'Display must not use fieldset flex layout'
-);
+for (const name of ['Display', 'Accessibility', 'Chat', 'Notifications']) {
+	const tab = read(`src/lib/components/Settings${name}Tab.svelte`);
+	assert(tab.includes('<SettingsRow'), `${name} must use shared preference rows`);
+	assert(
+		![settingsRow, tab].some((source) => source.includes('<fieldset class="settings-section">')),
+		`${name} must avoid unstable fieldset flex layout`
+	);
+}
 const settingsPage = read('src/routes/(app)/settings/+page.svelte');
 assert(
 	settingsPage.includes('scrollbar-gutter: stable;'),

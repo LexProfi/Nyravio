@@ -103,8 +103,11 @@
 				}
 			});
 	});
+	let settingsPage: HTMLDivElement;
 	async function handleSearchNavigate(tab: string) {
-		if (activeTab !== tab && (await drafts.leave())) activeTab = tab;
+		if (activeTab === tab || !(await drafts.leave())) return;
+		activeTab = tab;
+		settingsPage.scrollTop = 0;
 	}
 
 	function handleBack() {
@@ -197,8 +200,8 @@
 	</div>
 </dialog>
 
-<div class="settings-page">
-	<div class="settings-container" class:admin={activeTab === 'admin'}>
+<div class="settings-page" bind:this={settingsPage}>
+	<div class="settings-container">
 		<header class="settings-header">
 			<button type="button" class="back-link" onclick={handleBack} aria-label="Back to chat">
 				<svg
@@ -214,9 +217,11 @@
 				>
 					<path d="m15 18-6-6 6-6" />
 				</svg>
-				<span>Chat</span>
 			</button>
 			<h1 class="settings-title">Settings</h1>
+			<div class="search">
+				<SettingsSearch onNavigate={handleSearchNavigate} availableTabs={tabIds} />
+			</div>
 			<div class="settings-header-actions">
 				<input
 					bind:this={importInputRef}
@@ -232,8 +237,6 @@
 				</button>
 			</div>
 		</header>
-
-		<SettingsSearch onNavigate={handleSearchNavigate} availableTabs={tabIds} />
 
 		<SettingsTabs {tabs} {activeTab} onchange={handleSearchNavigate} />
 
@@ -312,32 +315,53 @@
 		overflow-y: auto;
 		scrollbar-gutter: stable;
 		overscroll-behavior-y: contain;
-		padding: var(--space-6) var(--space-4);
+		padding: 0 var(--space-4) var(--space-6);
+		scroll-padding-block: 4rem var(--space-4);
 	}
 
 	.settings-container {
 		width: 100%;
 		min-width: 0;
-		max-width: 45rem;
-		margin: 0 auto;
-	}
-
-	.settings-container.admin {
 		max-width: 64rem;
-		padding-top: var(--space-6);
-	}
-	.settings-page:has(> .settings-container.admin) {
-		padding-top: 0;
-		scroll-padding-block: 4rem var(--space-4);
+		margin-inline: auto;
+		padding-top: var(--space-5);
+		container-type: inline-size;
 	}
 	.settings-header {
-		display: flex;
-		flex-wrap: wrap;
+		display: grid;
+		grid-template-columns: auto 1fr minmax(14rem, 22rem) auto;
 		align-items: center;
 		gap: var(--space-3);
-		margin-bottom: var(--space-6);
+		margin-bottom: var(--space-3);
 	}
-
+	.search {
+		min-width: 0;
+	}
+	@container (max-width:40rem) {
+		.settings-header {
+			grid-template-columns: auto 1fr auto;
+			gap: var(--space-2);
+		}
+		.search {
+			grid-column: 1/-1;
+			grid-row: 2;
+		}
+		.settings-header .settings-title {
+			font-size: var(--font-size-lg);
+		}
+		.settings-header .header-action-btn {
+			padding-inline: var(--space-2);
+		}
+	}
+	@container (max-width:19rem) {
+		.settings-header {
+			column-gap: var(--space-1);
+		}
+		.settings-header .header-action-btn {
+			padding-inline: var(--space-1);
+			border-color: transparent;
+		}
+	}
 	.settings-header-actions {
 		display: flex;
 		gap: var(--space-2);
@@ -345,6 +369,7 @@
 	}
 
 	.header-action-btn {
+		min-height: 2.125rem;
 		padding: var(--space-1) var(--space-3);
 		font-size: var(--font-size-xs);
 		font-family: var(--font-sans);
@@ -383,13 +408,15 @@
 		font-size: var(--font-size-sm);
 		color: var(--color-text-tertiary);
 		cursor: pointer;
-		padding: var(--space-2) var(--space-3);
-		align-self: flex-start;
-		width: 100%;
+		width: 2rem;
+		height: 2rem;
+		justify-content: center;
+		border-radius: var(--radius-md);
 		transition: color var(--duration-fast) var(--ease-out);
 	}
 
 	.back-link:hover {
+		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
 	}
 
@@ -406,6 +433,7 @@
 	}
 
 	.settings-panel {
+		overflow-wrap: anywhere;
 		min-width: 0;
 		min-height: 200px;
 	}
@@ -440,5 +468,48 @@
 		.back-link {
 			transition: none;
 		}
+	}
+	@media (pointer: coarse) {
+		.header-action-btn,
+		.back-link {
+			min-height: var(--space-11);
+		}
+	}
+	.settings-panel :global(:is(.form-overlay, .dependency) .form-card),
+	.settings-panel :global(.kb-dialog) {
+		overscroll-behavior: contain;
+		scroll-padding-block: 4rem 5rem;
+		padding: var(--space-4);
+	}
+	.settings-panel :global(:is(.form-overlay, .dependency, .kb-dialog) .form-title),
+	.settings-panel :global(:is(.form-overlay, .dependency, .kb-dialog) .form-actions) {
+		position: sticky;
+		z-index: 2;
+		background: var(--color-surface);
+		margin-inline: calc(-1 * var(--space-4));
+		padding: var(--space-3) var(--space-4);
+	}
+	.settings-panel :global(:is(.form-overlay, .dependency, .kb-dialog) .form-title) {
+		top: calc(-1 * var(--space-4));
+		margin-top: calc(-1 * var(--space-4));
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	.settings-panel :global(:is(.form-overlay, .dependency, .kb-dialog) .form-actions) {
+		bottom: calc(-1 * var(--space-4));
+		margin-bottom: calc(-1 * var(--space-4));
+		border-top: 1px solid var(--color-border-subtle);
+	}
+	@media (max-height: 30rem) {
+		.settings-panel :global(:is(.form-overlay, .dependency, .kb-dialog) .form-title),
+		.settings-panel :global(:is(.form-overlay, .dependency, .kb-dialog) .form-actions) {
+			position: static;
+		}
+	}
+
+	.settings-panel :global(input),
+	.settings-panel :global(select),
+	.settings-panel :global(textarea) {
+		min-width: 0;
+		max-width: 100%;
 	}
 </style>
