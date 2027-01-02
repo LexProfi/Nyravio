@@ -29,6 +29,7 @@
 	type Page = { items: Item[]; status: string; partial: boolean; cursor?: string };
 	let {
 		index,
+		multiple = false,
 		local,
 		selected,
 		onpick,
@@ -36,6 +37,7 @@
 		onlimit
 	}: {
 		index: number;
+		multiple?: boolean;
 		local: boolean;
 		selected: string;
 		onpick: (id: string, name: string) => void;
@@ -147,7 +149,7 @@
 	}
 	function pick(item: Item, partial = false) {
 		incomplete = partial;
-		if (item.embeddingOnly) {
+		if (!multiple && item.embeddingOnly) {
 			error = 'Embedding models cannot be used for chat.';
 			return;
 		}
@@ -191,9 +193,15 @@
 					.includes(query.trim().toLowerCase())) as item (item.id)}
 				<button
 					type="button"
-					disabled={busy || item.embeddingOnly}
+					aria-pressed={multiple
+						? selected
+								.split(',')
+								.map((v) => v.trim())
+								.includes(item.id)
+						: undefined}
+					disabled={busy || (!multiple && item.embeddingOnly)}
 					onclick={() => {
-						if (ollama) return load(item);
+						if (ollama && !multiple) return load(item);
 						if (detail?.id === item.id) pick(detail, incomplete);
 						else pick(item);
 					}}
@@ -212,7 +220,7 @@
 				onclick={() => load(undefined, page?.cursor)}>Load more</Button
 			>{/if}
 	{/if}
-	{#if detail && detail.id === selected}
+	{#if !multiple && detail && detail.id === selected}
 		<span role="status"
 			>Detected {ollama ? 'architecture' : 'provider input'} limit · {detail.reported ??
 				'Unknown'}{ollama
@@ -257,6 +265,10 @@
 </div>
 
 <style>
+	.rows button[aria-pressed='true']::before {
+		content: '✓ ';
+		color: var(--color-accent);
+	}
 	.browser {
 		display: grid;
 		gap: var(--space-2);

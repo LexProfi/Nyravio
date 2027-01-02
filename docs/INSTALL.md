@@ -289,6 +289,17 @@ A catalogue check does not verify an individual model. Neither check runs
 generation. To confirm generation, explicitly send a short request to the
 registered model. Provider charges may apply.
 
+### Administration
+
+- In **Settings → Admin**, use **Jump to section** to open a section without closing other drafts. Long directories scroll independently of their search and pagination controls.
+- Under **System Prompt → Personalization templates**, choose a preference to edit its instructions. Switching templates keeps your edits. **Save personalization** saves all changes in this section together. **Restore default** removes the selected override when you save, so future server updates apply. A custom language template must include `{language}`.
+- Use **More actions** beside an item for diagnostics, reassignment prerequisites and destructive actions. Open it with Enter or Space. Use arrow keys, Home, End or Escape. Edit stays directly available.
+- In **LLM Providers**, save and enable a connection before browsing its model IDs. Multiple IDs can be selected or entered manually. An empty list leaves the connection unrestricted. Discovery alone does not confirm model capabilities.
+- The image and transcription selectors follow connection edits within the same settings session. After an address change, review the new destination and explicitly select it again. Removing an allowed image size also changes the default if necessary.
+- **Background Tasks** resolves the first configured model, then the second if the first is empty, then the originating chat model when available. The labels refer to priority and do not constrain connection type. A failed call does not trigger a second request. The image prompt template applies to the separate prompt API.
+- Under **Public sharing**, compare a conflicting draft with the latest settings before replacing them. Disabling sharing permanently revokes current links. Re-enabling it requires new publications.
+- After editing a shared tool server, run a new health check. A change to a credentialed destination requires supplying a new credential or explicitly switching authentication off. A check that overlaps an edit can be rejected. Refresh and verify the current endpoint before checking again.
+
 ### Database changes
 
 Back up the database, configuration and uploads together before upgrading.

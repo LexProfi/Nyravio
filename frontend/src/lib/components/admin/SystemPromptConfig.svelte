@@ -142,8 +142,10 @@
 
 				{#if builtins}<details class="form-hint">
 						<summary>Platform instructions · always active in chat</summary>
-						<p>{builtins.core}</p>
-						<p>{builtins.behavior}</p>
+						<div class="reference">
+							<p>{builtins.core}</p>
+							<p>{builtins.behavior}</p>
+						</div>
 					</details>{/if}
 				<div class="form-row">
 					<label class="form-label" for="sp-policy">Required organization policy</label><textarea
@@ -324,11 +326,12 @@
 		border-radius: var(--radius-md);
 		background: var(--color-surface-elevated);
 		color: var(--color-text-primary);
-		font-family: var(--font-mono);
-		font-size: var(--font-size-xs);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-sm);
 		line-height: 1.5;
 		resize: vertical;
-		min-height: 7rem;
+		min-height: 5rem;
+		max-height: 60dvh;
 	}
 
 	.form-textarea:focus {
@@ -410,5 +413,22 @@
 		.radio-option {
 			transition: none;
 		}
+	}
+	summary {
+		cursor: pointer;
+	}
+	.reference {
+		white-space: pre-wrap;
+		padding: var(--space-3);
+		background: var(--color-surface-sunken);
+		max-height: min(40dvh, 22rem);
+		overflow: auto;
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+		margin-top: var(--space-2);
+		border-radius: var(--radius-md);
+	}
+	.reference p + p {
+		margin-top: var(--space-3);
 	}
 </style>

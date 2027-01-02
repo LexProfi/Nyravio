@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import Description from './Description.svelte';
+	import RowActions from './RowActions.svelte';
 	import { ModelSource } from './model-source.svelte.ts';
 	import ModelBrowser from '#lib/components/admin/ModelBrowser.svelte';
 	import CapacityPreview from '#lib/components/admin/CapacityPreview.svelte';
@@ -399,23 +401,24 @@
 		</div>
 	{:else}
 		<div class="section-toolbar">
-			<span class="model-count"
-				>{displayModels.length} model{displayModels.length !== 1 ? 's' : ''}</span
-			>
-			<Button variant="primary" size="sm" onclick={openAdd}>Add model</Button>
-		</div>
+			<div class="toolbar-left">
+				<input
+					type="search"
+					aria-label="Search models"
+					class="search-input"
+					placeholder="Search by name or base model…"
+					bind:value={search}
+				/>
+				<span class="model-count"
+					>{displayModels.length} model{displayModels.length !== 1 ? 's' : ''}</span
+				>
+				<label class="filter-toggle">
+					<input type="checkbox" bind:checked={showDeleted} />
+					<span>Deleted</span>
+				</label>
+			</div>
 
-		<div class="filter-row">
-			<input
-				type="search"
-				class="search-input"
-				placeholder="Search by name or base model…"
-				bind:value={search}
-			/>
-			<label class="filter-toggle">
-				<input type="checkbox" bind:checked={showDeleted} />
-				<span>Deleted</span>
-			</label>
+			<Button variant="primary" size="sm" onclick={openAdd}>Add model</Button>
 		</div>
 
 		{#if displayModels.length === 0}
@@ -423,9 +426,15 @@
 				{models.length === 0 ? 'No models configured yet.' : 'No models match the current filter.'}
 			</p>
 		{:else}
-			<div class="model-list">
+			<div class="model-list catalog-list">
 				{#each displayModels as model (model.id)}
-					<div class="model-card" class:model-deleted={model.deleted}>
+					{@const capabilities = getCapabilityLabels(model.capabilities)}
+					{@const hasStats =
+						model.contextWindow != null ||
+						model.maxOutputTokens != null ||
+						(model.pricingInputPerM != null && model.pricingOutputPerM != null) ||
+						!!model.costTier}
+					<div class="model-card catalog-row" class:model-deleted={model.deleted}>
 						<div class="model-header">
 							<div class="model-identity">
 								<span class="model-name">{model.displayName}</span>
@@ -486,70 +495,76 @@
 						</div>
 
 						{#if model.shortDescription}
-							<p class="model-desc">{model.shortDescription}</p>
+							<p class="model-desc"><Description text={model.shortDescription} /></p>
 						{/if}
 
-						{#if getCapabilityLabels(model.capabilities).length > 0}
-							<div class="capability-pills">
-								{#each getCapabilityLabels(model.capabilities) as cap (cap)}
-									<span class="capability-pill">{cap}</span>
-								{/each}
-							</div>
-						{/if}
+						{#if capabilities.length > 0 || hasStats}
+							<div class="model-details">
+								{#if capabilities.length > 0}
+									<div class="capability-pills">
+										{#each capabilities as cap (cap)}
+											<span class="capability-pill">{cap}</span>
+										{/each}
+									</div>
+								{/if}
 
-						{#if model.contextWindow != null || model.maxOutputTokens != null || model.pricingInputPerM != null}
-							<div class="model-stats">
-								{#if model.contextWindow != null}
-									<span class="stat">{formatTokens(model.contextWindow)} context</span>
+								{#if hasStats}
+									<div class="model-stats">
+										{#if model.contextWindow != null}
+											<span class="stat">{formatTokens(model.contextWindow)} context</span>
+										{/if}
+										{#if model.maxOutputTokens != null}
+											<span class="stat">{formatTokens(model.maxOutputTokens)} output</span>
+										{/if}
+										{#if model.pricingInputPerM != null && model.pricingOutputPerM != null}
+											<span class="stat"
+												>${model.pricingInputPerM} / ${model.pricingOutputPerM} per M</span
+											>
+										{/if}
+										{#if model.costTier}
+											<span class="stat">{model.costTier}</span>
+										{/if}
+									</div>
 								{/if}
-								{#if model.maxOutputTokens != null}
-									<span class="stat">{formatTokens(model.maxOutputTokens)} output</span>
-								{/if}
-								{#if model.pricingInputPerM != null && model.pricingOutputPerM != null}
-									<span class="stat"
-										>${model.pricingInputPerM} / ${model.pricingOutputPerM} per M</span
+							</div>{/if}
+						<div class="model-actions catalog-actions">
+							{#if !model.deleted}<RowActions edit={() => openEdit(model)}>
+									{#if canSetDefault && !model.defaultModel && !model.deleted}
+										<button
+											type="button"
+											class="action-link"
+											onclick={() => handleSetDefault(model)}
+											disabled={settingDefaultId !== null}
+										>
+											{settingDefaultId === model.id ? 'Setting\u2026' : 'Set default'}
+										</button>
+									{/if}
+									{#if !model.deleted}
+										<button
+											type="button"
+											class="action-link"
+											onclick={() => handleTogglePin(model)}
+										>
+											{model.pinned ? 'Unpin' : 'Pin'}
+										</button>
+										<button
+											type="button"
+											class="action-link"
+											onclick={() => handleToggleLock(model)}
+										>
+											{model.locked ? 'Unlock' : 'Lock'}
+										</button>
+									{/if}
+
+									<button
+										type="button"
+										class="action-link destructive"
+										disabled={model.defaultModel && !canSetDefault}
+										onclick={() => confirmDelete(model)}>Delete</button
 									>
-								{/if}
-								{#if model.costTier}
-									<span class="stat">{model.costTier}</span>
-								{/if}
-							</div>
-						{/if}
-
-						<div class="model-actions">
-							{#if !model.deleted}<button
-									type="button"
-									class="action-link"
-									onclick={() => openEdit(model)}>Edit</button
-								>{/if}
-							{#if canSetDefault && !model.defaultModel && !model.deleted}
-								<button
-									type="button"
-									class="action-link"
-									onclick={() => handleSetDefault(model)}
-									disabled={settingDefaultId !== null}
-								>
-									{settingDefaultId === model.id ? 'Setting\u2026' : 'Set default'}
-								</button>
-							{/if}
-							{#if !model.deleted}
-								<button type="button" class="action-link" onclick={() => handleTogglePin(model)}>
-									{model.pinned ? 'Unpin' : 'Pin'}
-								</button>
-								<button type="button" class="action-link" onclick={() => handleToggleLock(model)}>
-									{model.locked ? 'Unlock' : 'Lock'}
-								</button>
-							{/if}
-							{#if model.deleted}
+								</RowActions>{:else}
 								<button type="button" class="action-link" onclick={() => handleRestore(model)}
 									>Restore</button
-								>
-							{:else}
-								<button
-									type="button"
-									class="action-link destructive"
-									disabled={model.defaultModel && !canSetDefault}
-									onclick={() => confirmDelete(model)}>Delete</button
 								>
 							{/if}
 						</div>
@@ -1252,12 +1267,6 @@
 		color: var(--color-text-tertiary);
 	}
 
-	.filter-row {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-	}
-
 	.search-input {
 		flex: 1;
 		padding: var(--space-1_5) var(--space-3);
@@ -1298,22 +1307,6 @@
 	}
 
 	/* --- Model cards --- */
-
-	.model-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-
-	.model-card {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		padding: var(--space-3);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		transition: opacity var(--duration-fast) var(--ease-out);
-	}
 
 	.model-card.model-deleted {
 		opacity: 0.5;
@@ -1390,6 +1383,12 @@
 		line-height: 1.4;
 	}
 
+	.model-details {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1) var(--space-3);
+		flex-wrap: wrap;
+	}
 	/* --- Capability pills --- */
 
 	.capability-pills {
@@ -1421,12 +1420,6 @@
 	}
 
 	/* --- Actions --- */
-
-	.model-actions {
-		display: flex;
-		gap: var(--space-3);
-		padding-top: var(--space-1);
-	}
 
 	.action-link {
 		border: none;

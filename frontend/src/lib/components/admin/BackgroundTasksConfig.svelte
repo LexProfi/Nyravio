@@ -276,7 +276,7 @@
 				{/if}
 
 				<div class="form-row">
-					<label class="form-label" for="bt-local-model">Local task model</label>
+					<label class="form-label" for="bt-local-model">First choice (local task model)</label>
 					<select id="bt-local-model" class="form-input" bind:value={localTaskModel}>
 						{#if localTaskModel && !modelStore.models.some((m) => m.id === localTaskModel) && !unavailable(localTaskModel)}
 							<option value={localTaskModel}>{localTaskModel}</option>
@@ -294,12 +294,15 @@
 							>{modelLabel(localTaskModel)}</small
 						>{/if}
 					<p class="form-hint">
-						First choice for background tasks. Leave empty to use the external task model.
+						Any connection type. Leave empty to use the second choice. A failed request does not
+						switch models.
 					</p>
 				</div>
 
 				<div class="form-row">
-					<label class="form-label" for="bt-external-model">External task model</label>
+					<label class="form-label" for="bt-external-model"
+						>Second choice (external task model)</label
+					>
 					<select id="bt-external-model" class="form-input" bind:value={externalTaskModel}>
 						{#if externalTaskModel && !modelStore.models.some((m) => m.id === externalTaskModel) && !unavailable(externalTaskModel)}
 							<option value={externalTaskModel}>{externalTaskModel}</option>
@@ -317,8 +320,8 @@
 							>{modelLabel(externalTaskModel)}</small
 						>{/if}
 					<p class="form-hint">
-						Used only when the local selection is empty. Leave both empty to use the originating
-						chat model when available.
+						Used only when the first choice is empty. Leave both empty to use the originating chat
+						model when available.
 					</p>
 				</div>
 			</div>
@@ -460,6 +463,9 @@
 
 			<div class="form-section">
 				<h4 class="form-section-title">Image prompt generation</h4>
+				<p class="form-hint">
+					Only for the separate image prompt API. Chat image generation does not use this template.
+				</p>
 
 				<PromptField
 					id="bt-image-prompt"
@@ -610,8 +616,7 @@
 		font-weight: var(--font-weight-medium);
 	}
 
-	.form-input,
-	.form-section :global(.form-textarea) {
+	.form-input {
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
@@ -621,27 +626,18 @@
 		font-size: var(--font-size-sm);
 	}
 
-	.form-input:focus,
-	.form-section :global(.form-textarea):focus {
+	.form-input:focus {
 		outline: none;
 		border-color: var(--color-border-focus);
 		box-shadow: 0 0 0 1px var(--color-border-focus);
 	}
 
-	.form-input::placeholder,
-	.form-section :global(.form-textarea)::placeholder {
+	.form-input::placeholder {
 		color: var(--color-text-disabled);
 	}
 
 	.form-input-narrow {
 		max-width: 160px;
-	}
-
-	.form-section :global(.form-textarea) {
-		resize: vertical;
-		min-height: 5rem;
-		font-family: var(--font-mono);
-		font-size: var(--font-size-xs);
 	}
 
 	.form-actions {

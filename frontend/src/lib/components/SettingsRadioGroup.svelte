@@ -53,57 +53,65 @@
 <style>
 	.radio-group {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: var(--space-1_5);
-		min-width: 0;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: var(--space-2) var(--space-4);
+		align-items: start;
 	}
-
+	.radio-group:where(:has(.radio-option:nth-child(even):last-child)) {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	@container (max-width:32rem) {
+		.radio-group:not(:has(.radio-desc)) {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 0 var(--space-4);
+		}
+		.radio-group:has(.radio-desc):has(.radio-option:nth-child(odd):last-child) {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	@container (max-width:21rem) {
+		.radio-group:has(.radio-desc) {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
 	.radio-option {
 		display: flex;
-		align-items: flex-start;
-		gap: var(--space-3);
+		align-items: center;
+		gap: var(--space-2);
 		min-width: 0;
-		min-height: var(--space-11);
-		padding: var(--space-2_5) var(--space-3);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		background: transparent;
+		min-height: var(--space-9);
 		cursor: pointer;
-		transition:
-			border-color var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
+		border-radius: var(--radius-sm);
 	}
-
-	.radio-option:hover {
-		border-color: var(--color-border-default);
-		background: var(--color-state-hover-bg);
+	.radio-option:has(.radio-desc) {
+		align-items: flex-start;
 	}
-
-	.radio-option:has(.radio-indicator:checked) {
-		border-color: var(--color-accent-subtle-border);
-		background: var(--color-accent-subtle-bg);
+	.radio-option:hover .radio-label,
+	.radio-option:has(.radio-indicator:checked) .radio-label {
+		color: var(--color-accent-emphasis);
 	}
-
-	/* The actual native radio is visible and remains in normal flow.
-	   No off-screen focus target or duplicate visual selection state. */
+	.radio-option:has(.radio-desc) .radio-indicator {
+		margin-top: var(--space-1);
+	}
 	.radio-indicator {
 		appearance: none;
 		-webkit-appearance: none;
-		flex: 0 0 var(--space-4);
-		width: var(--space-4);
-		height: var(--space-4);
-		margin: var(--space-0_5) 0 0;
+		flex: 0 0 0.875rem;
+		width: 0.875rem;
+		height: 0.875rem;
+		margin: 0;
 		padding: 0;
-		border: 2px solid var(--color-border-strong);
+		border: 1px solid var(--color-border-strong);
 		border-radius: var(--radius-full);
 		background: var(--color-surface-elevated);
 		cursor: pointer;
 	}
 
 	.radio-indicator:checked {
-		border-color: var(--color-accent-emphasis);
+		border: 2px solid var(--color-accent-emphasis);
 		background: var(--color-accent-emphasis);
-		box-shadow: inset 0 0 0 3px var(--color-surface-elevated);
+		box-shadow: inset 0 0 0 2px var(--color-surface-elevated);
 	}
 
 	.radio-option:has(.radio-indicator:focus-visible) {
@@ -130,9 +138,14 @@
 		line-height: var(--line-height-normal);
 	}
 
-	@media (prefers-reduced-motion: reduce) {
+	@media (pointer: coarse) {
 		.radio-option {
-			transition: none;
+			min-height: var(--space-11);
+		}
+	}
+	@media (forced-colors: active) {
+		.radio-indicator {
+			appearance: auto;
 		}
 	}
 </style>

@@ -68,6 +68,19 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
     @Autowired ai.evacortex.nyravio.chat.SharingService sharing;
 
     @Test
+    void staleSharingDraftCannotRevokePublishedLinks() {
+        var base = sharing.policy(tenant);
+        var link = publish(owner, 1);
+        var next = sharing.configure(tenant, owner, true, 48, base.revision());
+        assertThatThrownBy(() -> sharing.configure(tenant, owner, false, 24, base.revision()))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        assertThat(sharing.policy(tenant)).isEqualTo(next);
+        assertThat(sharing.state(tenant, owner, thread).publicationId()).isNotNull();
+        sharing.configure(tenant, owner, false, 24, next.revision());
+        inaccessible(link);
+    }
+
+    @Test
     void directCreationRequiresReview() {
         question();
         assertThatThrownBy(() -> sharing.change(tenant, owner, thread, SharingService.Action.CREATE,

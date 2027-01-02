@@ -13,6 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import TagList from './TagList.svelte';
+	import ModelBrowser from './ModelBrowser.svelte';
+	import RowActions from './RowActions.svelte';
 	import { connectionLabel, suggested } from '#lib/admin/connection-name.ts';
 	import Reassign from './Reassign.svelte';
 	let alias = $state('');
@@ -233,7 +236,7 @@
 			.split(',')
 			.map((s) => s.trim())
 			.filter(Boolean);
-		return items.length > 0 ? items : undefined;
+		return items.length > 0 ? [...new Set(items)] : undefined;
 	}
 
 	function parseHeaders(val: string): Record<string, string> | undefined {
@@ -446,9 +449,9 @@
 		{#if providers.length === 0}
 			<p class="empty-text">No LLM providers configured yet.</p>
 		{:else}
-			<div class="provider-list">
+			<div class="provider-list catalog-list">
 				{#each providers as provider (provider.connectionIndex)}
-					<div class="provider-card">
+					<div class="provider-card catalog-row">
 						<div class="provider-header">
 							<div class="provider-info">
 								<span class="provider-type">{PROVIDER_LABELS[provider.providerType]}</span>
@@ -509,23 +512,22 @@
 								}}
 							/>
 						</details>
-						<div class="provider-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(provider)}
-								>Edit</button
-							>
-							<button
-								type="button"
-								class="action-link"
-								onclick={() => handleTest(provider)}
-								disabled={testingIndex === provider.connectionIndex}
-							>
-								{testingIndex === provider.connectionIndex ? 'Testing\u2026' : 'Test connection'}
-							</button>
-							<button
-								type="button"
-								class="action-link destructive"
-								onclick={() => confirmDelete(provider)}>Delete</button
-							>
+						<div class="provider-actions catalog-actions">
+							<RowActions edit={() => openEdit(provider)}>
+								<button
+									type="button"
+									class="action-link"
+									onclick={() => handleTest(provider)}
+									disabled={testingIndex === provider.connectionIndex}
+								>
+									{testingIndex === provider.connectionIndex ? 'Testing\u2026' : 'Test connection'}
+								</button>
+								<button
+									type="button"
+									class="action-link destructive"
+									onclick={() => confirmDelete(provider)}>Delete</button
+								>
+							</RowActions>
 						</div>
 
 						{#if testingIndex === provider.connectionIndex}
@@ -661,15 +663,28 @@
 							</label>
 						</div>
 						<div class="form-row">
-							<label class="form-label" for="p-models">Allowed models</label>
-							<input
+							<TagList
 								id="p-models"
-								type="text"
-								class="form-input form-input-mono"
-								bind:value={formAllowedModels}
+								label="Allowed models"
 								placeholder="gpt-4o, gpt-4o-mini, o1"
-							/>
-							<span class="form-hint">Comma-separated model identifiers</span>
+								bind:value={formAllowedModels}
+							/>{#if editingIndex !== null && providers.some((p) => p.connectionIndex === editingIndex && p.baseUrl === formBaseUrl && p.providerType === formProviderType && p.enabled)}
+								<ModelBrowser
+									index={editingIndex}
+									local={formProviderType === 'LOCAL'}
+									multiple
+									selected={formAllowedModels}
+									onpick={(id) => {
+										const items = parseCommaList(formAllowedModels) ?? [];
+										formAllowedModels = (
+											items.includes(id) ? items.filter((v) => v !== id) : [...items, id]
+										).join(', ');
+									}}
+									onlimit={() => {}}
+								/>
+							{:else}<small
+									>Save and enable the connection to browse models. Enter custom IDs above.</small
+								>{/if}
 						</div>
 
 						<!-- Advanced -->
@@ -700,15 +715,12 @@
 							{#if expandedGroups.has('advanced')}
 								<div class="form-group-fields">
 									<div class="form-row">
-										<label class="form-label" for="p-tags">Tags</label>
-										<input
+										<TagList
 											id="p-tags"
-											type="text"
-											class="form-input"
-											bind:value={formTags}
+											label="Tags"
 											placeholder="production, primary"
+											bind:value={formTags}
 										/>
-										<span class="form-hint">Comma-separated labels</span>
 									</div>
 									<div class="form-row">
 										<label class="form-label" for="p-headers">Custom headers</label>
@@ -802,23 +814,27 @@
 		tabindex="-1"
 	>
 		<div class="form-card">
-			<h3>{connectionLabel(dependency, providers)}</h3>
+			<h3 class="form-title">{connectionLabel(dependency, providers)}</h3>
 			<p>
 				Active and deleted registrations keep their connections. Reassign these models before
 				deleting the connection. Disabling it makes them unavailable.
 			</p>
 			{#each bound as model (model.id)}<Reassign {model} {catalogs} />{/each}
-			<Button size="sm" onclick={() => (dependency = undefined)}>Cancel</Button>
-			{#if dependency.enabled}<Button
-					size="sm"
-					onclick={() => {
-						if (dependency) void toggleEnabled(dependency);
-						dependency = undefined;
-					}}>Disable connection</Button
-				>{/if}
-			{#if !bound.length}<Button size="sm" onclick={() => dependency && confirmDelete(dependency)}
-					>Delete provider</Button
-				>{/if}
+			<div class="form-actions">
+				<Button size="sm" variant="secondary" onclick={() => (dependency = undefined)}
+					>Cancel</Button
+				>
+				{#if dependency.enabled}<Button
+						size="sm"
+						onclick={() => {
+							if (dependency) void toggleEnabled(dependency);
+							dependency = undefined;
+						}}>Disable connection</Button
+					>{/if}
+				{#if !bound.length}<Button size="sm" onclick={() => dependency && confirmDelete(dependency)}
+						>Delete provider</Button
+					>{/if}
+			</div>
 		</div>
 	</div>{/if}
 <ConfirmDialog
@@ -841,6 +857,8 @@
 		z-index: var(--z-modal, 1000);
 	}
 	.dependency .form-card {
+		font-size: var(--font-size-sm);
+		line-height: var(--leading-relaxed);
 		padding: var(--space-4);
 		max-height: 85vh;
 		overflow: auto;
@@ -894,21 +912,6 @@
 		text-align: center;
 		padding: var(--space-6) 0;
 		margin: 0;
-	}
-
-	.provider-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-
-	.provider-card {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		padding: var(--space-3);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
 	}
 
 	.provider-header {
@@ -991,12 +994,6 @@
 		background: var(--color-surface-sunken);
 		color: var(--color-text-secondary);
 		line-height: 1.6;
-	}
-
-	.provider-actions {
-		display: flex;
-		gap: var(--space-3);
-		padding-top: var(--space-1);
 	}
 
 	.action-link {
@@ -1142,7 +1139,6 @@
 		color: var(--color-text-disabled);
 	}
 
-	.form-input-mono,
 	.form-textarea-mono {
 		font-family: var(--font-mono);
 	}

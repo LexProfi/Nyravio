@@ -278,17 +278,9 @@
 			</div>
 		</div>
 
-		<div class="selector-row">
-			{#if granteeType === 'USER'}<UserPicker onselect={selectTarget} />{/if}
-			<div class="id-input-group">
-				<Button variant="primary" size="sm" disabled={!canLoad} {loading} onclick={loadGrants}>
-					Load
-				</Button>
-			</div>
-		</div>
-
-		{#if granteeType === 'GROUP'}
-			<div class="selector-row">
+		{#if granteeType === 'USER'}<UserPicker onselect={selectTarget} />{:else}<div
+				class="selector-row"
+			>
 				<label class="selector-label" for="perm-group-select">Quick-select group</label>
 				{#if catalogs.groups.error}
 					<span role="alert">{catalogs.groups.error}</span><Button
@@ -315,6 +307,11 @@
 				{/if}
 			</div>
 		{/if}
+		<div class="id-input-group">
+			<Button variant="primary" size="sm" disabled={!canLoad} {loading} onclick={loadGrants}>
+				Load
+			</Button>
+		</div>
 	</div>
 
 	<!-- Loading / Error states -->
@@ -351,10 +348,10 @@
 						<tbody>
 							{#each grants as grant (grant.id)}
 								<tr>
-									<td class="permission-cell">
+									<td data-label="Permission" class="permission-cell">
 										{PERMISSION_LABELS[grant.permission] ?? grant.permission}
 									</td>
-									<td>
+									<td data-label="Type">
 										<span
 											class="type-badge"
 											class:type-grant={grant.grantType === 'GRANT'}
@@ -363,8 +360,8 @@
 											{grant.grantType}
 										</span>
 									</td>
-									<td class="date-cell">{formatDate(grant.createdAt)}</td>
-									<td class="actions-cell">
+									<td data-label="Created" class="date-cell">{formatDate(grant.createdAt)}</td>
+									<td data-label="Actions" class="actions-cell">
 										<button
 											type="button"
 											class="action-link destructive"
@@ -502,10 +499,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-		padding: var(--space-4);
-		background: var(--color-surface-sunken);
-		border-radius: var(--radius-lg);
-		border: 1px solid var(--color-border-subtle);
+		max-width: 42rem;
 	}
 
 	.selector-row {
@@ -521,6 +515,7 @@
 	}
 
 	.id-input-group {
+		justify-content: flex-end;
 		display: flex;
 		gap: var(--space-2);
 		align-items: center;
@@ -529,6 +524,7 @@
 	/* --- Toggle group (radio-style buttons) --- */
 
 	.toggle-group {
+		align-self: flex-start;
 		display: inline-flex;
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);

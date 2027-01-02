@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import Description from './Description.svelte';
+	import RowActions from './RowActions.svelte';
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let baseline = $state('');
 	function snapshot() {
@@ -272,12 +274,6 @@
 		if (!iso) return '\u2014';
 		return new Date(iso).toLocaleDateString();
 	}
-
-	function truncate(text: string | null, maxLen: number): string {
-		if (!text) return '\u2014';
-		if (text.length <= maxLen) return text;
-		return text.slice(0, maxLen) + '…';
-	}
 </script>
 
 <div class="groups-section">
@@ -322,9 +318,11 @@
 					<tbody>
 						{#each filteredGroups as group (group.id)}
 							<tr>
-								<td class="name-cell">{group.name}</td>
-								<td class="desc-cell">{truncate(group.description, 60)}</td>
-								<td>
+								<td data-label="Group" class="name-cell">{group.name}</td>
+								<td data-label="Description" class="desc-cell"
+									><Description text={group.description || '—'} /></td
+								>
+								<td data-label="Members">
 									<button
 										type="button"
 										class="member-count-btn"
@@ -335,17 +333,16 @@
 										{group.memberCount}
 									</button>
 								</td>
-								<td class="date-cell">{formatDate(group.createdAt)}</td>
-								<td class="actions-cell">
-									<button type="button" class="action-link" onclick={() => openEdit(group)}
-										>Edit</button
-									>
-									<button
-										type="button"
-										class="action-link destructive"
-										onclick={() => confirmDelete(group)}>Delete</button
-									>
-								</td>
+								<td data-label="Created" class="date-cell">{formatDate(group.createdAt)}</td>
+								<td data-label="Actions" class="actions-cell">
+									<RowActions edit={() => openEdit(group)}>
+										<button
+											type="button"
+											class="action-link destructive"
+											onclick={() => confirmDelete(group)}>Delete</button
+										>
+									</RowActions></td
+								>
 							</tr>
 
 							{#if expandedGroupId === group.id}
@@ -389,10 +386,12 @@
 													<tbody>
 														{#each members as member (member.id)}
 															<tr>
-																<td class="userid-cell"
+																<td class="userid-cell" data-label="User"
 																	>{member.displayName ?? 'Unavailable user'}</td
 																>
-																<td class="date-cell">{formatDate(member.createdAt)}</td>
+																<td data-label="Added" class="date-cell"
+																	>{formatDate(member.createdAt)}</td
+																>
 																<td class="actions-cell">
 																	<button
 																		type="button"
@@ -598,10 +597,7 @@
 
 	.desc-cell {
 		color: var(--color-text-secondary);
-		max-width: 300px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.date-cell {
@@ -614,10 +610,7 @@
 	}
 
 	.actions-cell {
-		display: flex;
-		gap: var(--space-2_5);
-		justify-content: flex-end;
-		flex-wrap: wrap;
+		text-align: right;
 	}
 
 	.action-link {
@@ -827,21 +820,42 @@
 		padding-top: var(--space-2);
 	}
 
-	/* --- Responsive --- */
-
-	@media (max-width: 640px) {
-		.desc-col,
-		.desc-cell {
-			display: none;
+	.member-table .actions-col {
+		width: 5rem;
+	}
+	.members-header,
+	.members-actions {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	@container (max-width:26rem) {
+		.member-table,
+		.member-table tbody {
+			display: block;
 		}
-
-		.date-col,
-		.date-cell {
-			display: none;
+		.member-table thead {
+			position: absolute;
+			clip-path: inset(50%);
+			width: 1px;
+			height: 1px;
 		}
-
-		.search-input {
-			width: 140px;
+		.member-table tbody tr {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			padding-block: var(--space-2);
+			border-bottom: 1px solid var(--color-border);
+		}
+		.member-table tbody td {
+			padding: var(--space-1);
+			border: 0;
+		}
+		.member-table .actions-cell {
+			grid-column: 2;
+			grid-row: 1/3;
+		}
+		.member-table .date-cell::before {
+			content: attr(data-label) ' ';
 		}
 	}
 </style>

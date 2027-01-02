@@ -257,7 +257,7 @@
 <style>
 	.settings-search {
 		position: relative;
-		margin-bottom: var(--space-4);
+		margin-bottom: 0;
 	}
 
 	.search-input-wrapper {
@@ -267,7 +267,7 @@
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
-		background: var(--color-bg-primary);
+		background: var(--color-surface-elevated);
 		transition: border-color var(--duration-fast) var(--ease-out);
 	}
 
@@ -328,12 +328,14 @@
 		left: 0;
 		right: 0;
 		margin-top: var(--space-1);
-		background: var(--color-bg-primary);
+		background: var(--color-surface-elevated);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
 		box-shadow: var(--shadow-md);
 		z-index: 10;
-		overflow: hidden;
+		max-height: min(55dvh, 26rem);
+		overflow: auto;
+		overscroll-behavior: contain;
 	}
 
 	.dropdown-header {
@@ -397,7 +399,7 @@
 		padding: var(--space-1) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-full);
-		background: var(--color-bg-primary);
+		background: var(--color-surface-elevated);
 		font-family: var(--font-sans);
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);

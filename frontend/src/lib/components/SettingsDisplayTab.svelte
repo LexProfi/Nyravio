@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import SettingsRow from './SettingsRow.svelte';
 	import { themeStore, type ThemePreference } from '#lib/theme/store.svelte.ts';
 	import {
 		displaySettingsStore,
@@ -62,63 +63,57 @@
 </script>
 
 <div class="display-settings">
-	<section class="settings-section">
-		<h2 class="section-label">Theme</h2>
-		<p class="section-description">Choose the visual appearance of the interface.</p>
+	<SettingsRow title="Theme" description="Choose the visual appearance of the interface.">
 		<SettingsRadioGroup
 			name="theme"
 			label="Theme"
 			value={themeStore.preference}
 			options={[
-				{ value: 'light', label: 'Light', desc: 'Bright interface for well-lit environments' },
-				{ value: 'dark', label: 'Dark', desc: 'Reduced brightness for low-light use' },
-				{ value: 'system', label: 'System', desc: 'Follow your operating system setting' }
+				{ value: 'light', label: 'Light' },
+				{ value: 'dark', label: 'Dark' },
+				{ value: 'system', label: 'System' }
 			]}
 			onchange={(value) => handleThemeChange(value as ThemePreference)}
 		/>
-	</section>
+	</SettingsRow>
 
-	<section class="settings-section">
-		<h2 class="section-label">Timestamp format</h2>
-		<p class="section-description">How timestamps are displayed throughout the interface.</p>
+	<SettingsRow
+		title="Timestamp format"
+		description="How timestamps are displayed throughout the interface."
+	>
 		<SettingsRadioGroup
 			name="timestampFormat"
 			label="Timestamp format"
 			value={displaySettingsStore.timestampFormat}
 			options={[
-				{ value: 'relative', label: 'Relative', desc: 'e.g., "5 minutes ago", "yesterday"' },
-				{ value: 'absolute', label: 'Absolute', desc: 'Full date and time in your locale' }
+				{ value: 'relative', label: 'Relative' },
+				{ value: 'absolute', label: 'Absolute' }
 			]}
 			onchange={(value) => handleTimestampChange(value as TimestampFormat)}
 		/>
 		<p class="preview-text" role="status" aria-live="polite">
 			Preview: <time datetime={previewDate.toISOString()}>{timestampPreview}</time>
 		</p>
-	</section>
+	</SettingsRow>
 
-	<section class="settings-section">
-		<h2 class="section-label">Sidebar default</h2>
-		<p class="section-description">Initial sidebar state on desktop when starting a new session.</p>
+	<SettingsRow
+		title="Sidebar default"
+		description="Initial sidebar state on desktop when starting a new session."
+	>
 		<SettingsRadioGroup
 			name="sidebarDefault"
 			label="Sidebar default"
 			value={displaySettingsStore.sidebarDefault}
 			options={[
-				{
-					value: 'expanded',
-					label: 'Expanded',
-					desc: 'Sidebar opens automatically on wide screens'
-				},
-				{ value: 'collapsed', label: 'Collapsed', desc: 'Sidebar starts closed, open manually' }
+				{ value: 'expanded', label: 'Expanded' },
+				{ value: 'collapsed', label: 'Collapsed' }
 			]}
 			onchange={(value) => handleSidebarChange(value as SidebarDefault)}
 		/>
 		<p class="note-text">You can always toggle the sidebar during a session.</p>
-	</section>
+	</SettingsRow>
 
-	<section class="settings-section">
-		<h2 class="section-label">Setup</h2>
-		<p class="section-description">Restart the initial setup wizard to review key settings.</p>
+	<SettingsRow title="Setup" description="Restart the initial setup wizard to review key settings.">
 		<div class="setup-action">
 			<Button
 				variant="secondary"
@@ -131,7 +126,7 @@
 				Restart onboarding
 			</Button>
 		</div>
-	</section>
+	</SettingsRow>
 
 	<div class="reset-section">
 		<button type="button" class="reset-link" onclick={handleReset}>Reset to defaults</button>
@@ -153,48 +148,20 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-6);
-	}
-
-	.settings-section {
-		border: none;
-		padding: 0;
-		margin: 0;
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-		gap: var(--space-2);
-	}
-
-	.section-label {
-		font-size: var(--font-size-sm);
-		font-weight: var(--font-weight-semibold);
-		color: var(--color-text-primary);
-		padding: 0;
-	}
-
-	.section-description {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-		margin: 0;
-		line-height: var(--line-height-relaxed);
+		gap: 0;
 	}
 
 	.preview-text {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 		margin: 0;
-		padding: var(--space-2) var(--space-3);
-		background: var(--color-surface-sunken);
-		border-radius: var(--radius-md);
-		font-family: var(--font-mono);
 	}
 
 	.note-text {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 		margin: 0;
-		font-style: italic;
+		line-height: var(--leading-relaxed);
 	}
 
 	.setup-action {
@@ -202,8 +169,7 @@
 	}
 
 	.reset-section {
-		padding-top: var(--space-4);
-		border-top: 1px solid var(--color-border-subtle);
+		padding-top: var(--space-3);
 	}
 
 	.reset-link {

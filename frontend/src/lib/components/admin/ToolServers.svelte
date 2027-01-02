@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import Description from './Description.svelte';
+	import RowActions from './RowActions.svelte';
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let baseline = $state('');
 	function snapshot() {
@@ -84,16 +86,40 @@
 	let deleteTargetId = $state<string | null>(null);
 	let deleteTargetName = $state('');
 
-	let verifyingId = $state<string | null>(null);
-	let verifyResult = $state<{ serverId: string; data: ConnectionVerifyResponse } | null>(null);
+	import { SvelteMap } from 'svelte/reactivity';
+	type Diagnostics = {
+		verify?: ConnectionVerifyResponse;
+		discovery?: ToolDiscoveryResponse;
+		verifying?: boolean;
+		discovering?: boolean;
+		healthChecking?: boolean;
+		schemas: SvelteSet<string>;
+	};
+	const checks = new SvelteMap<string, Diagnostics>();
+	function diagnostics(id: string) {
+		let state = checks.get(id);
+		if (!state) {
+			const fresh = $state<Diagnostics>({ schemas: new SvelteSet<string>() });
+			checks.set(id, fresh);
+			state = fresh;
+		}
+		return state;
+	}
 
-	let discoveringId = $state<string | null>(null);
-	let discoveryResult = $state<{ serverId: string; data: ToolDiscoveryResponse } | null>(null);
-	let expandedSchemas = new SvelteSet<string>();
-
-	let healthCheckingId = $state<string | null>(null);
-
-	const canSave = $derived(formDisplayName.trim().length > 0 && formEndpoint.trim().length > 0);
+	const original = $derived(servers.find((s) => s.id === editingId));
+	const needsCredential = $derived(
+		!!original?.authCredentialRedacted &&
+			original.authStrategy === formAuthStrategy &&
+			formAuthStrategy !== 'NONE' &&
+			(original.endpoint !== formEndpoint.trim() ||
+				original.protocol !== formProtocol ||
+				(formAuthStrategy === 'CUSTOM_HEADER' && original.authHeaderName !== formAuthHeaderName))
+	);
+	const canSave = $derived(
+		formDisplayName.trim().length > 0 &&
+			formEndpoint.trim().length > 0 &&
+			(!needsCredential || !!formAuthCredential.trim())
+	);
 
 	onMount(() => {
 		loadServers();
@@ -104,6 +130,7 @@
 		error = '';
 		try {
 			servers = await adminApi.listToolServers();
+			checks.clear();
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Failed to load tool servers';
 		} finally {
@@ -182,6 +209,7 @@
 			const req = buildRequest();
 			if (editingId) {
 				const updated = await adminApi.updateToolServer(editingId, req);
+				checks.delete(editingId);
 				servers = servers.map((s) => (s.id === editingId ? updated : s));
 				toast.success('Tool server updated');
 			} else {
@@ -208,6 +236,7 @@
 		deleteTargetId = null;
 		try {
 			await adminApi.deleteToolServer(id);
+			checks.delete(id);
 			servers = servers.filter((s) => s.id !== id);
 			toast.success('Tool server deleted');
 		} catch (err) {
@@ -215,7 +244,10 @@
 		}
 	}
 
+	const toggling = new SvelteSet<string>();
 	async function toggleEnabled(server: ToolServerResponse) {
+		if (toggling.has(server.id)) return;
+		toggling.add(server.id);
 		try {
 			const req: ToolServerRequest = {
 				displayName: server.displayName,
@@ -229,54 +261,61 @@
 			if (server.description) req.description = server.description;
 			if (server.accessGroups.length > 0) req.accessGroups = server.accessGroups;
 			const updated = await adminApi.updateToolServer(server.id, req);
+			checks.delete(server.id);
 			servers = servers.map((s) => (s.id === server.id ? updated : s));
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to update tool server');
+		} finally {
+			toggling.delete(server.id);
 		}
 	}
-
 	async function handleVerify(server: ToolServerResponse) {
-		verifyingId = server.id;
-		verifyResult = null;
+		const state = diagnostics(server.id);
+		if (state.verifying) return;
+		state.verifying = true;
+		state.verify = undefined;
 		try {
 			const data = await adminApi.verifyToolServer(server.id);
-			verifyResult = { serverId: server.id, data };
+			state.verify = data;
 		} catch (err) {
-			verifyResult = {
-				serverId: server.id,
-				data: {
-					success: false,
-					serverName: null,
-					serverVersion: null,
-					toolCount: 0,
-					tools: [],
-					errorMessage: err instanceof Error ? err.message : 'Verification failed',
-					responseTimeMs: 0
-				}
+			state.verify = {
+				success: false,
+				serverName: null,
+				serverVersion: null,
+				toolCount: 0,
+				tools: [],
+				errorMessage: err instanceof Error ? err.message : 'Verification failed',
+				responseTimeMs: 0
 			};
 		} finally {
-			verifyingId = null;
+			state.verifying = false;
 		}
 	}
 
 	async function handleDiscover(server: ToolServerResponse) {
-		discoveringId = server.id;
-		discoveryResult = null;
-		expandedSchemas.clear();
+		const state = diagnostics(server.id);
+		if (state.discovering) return;
+		state.discovering = true;
+		state.discovery = undefined;
+		state.schemas.clear();
 		try {
 			const data = await adminApi.discoverToolServerTools(server.id);
-			discoveryResult = { serverId: server.id, data };
+			state.discovery = data;
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Tool discovery failed');
+			if (checks.get(server.id) === state && catalogs.valid())
+				toast.error(err instanceof Error ? err.message : 'Tool discovery failed');
 		} finally {
-			discoveringId = null;
+			state.discovering = false;
 		}
 	}
 
 	async function handleHealthCheck(server: ToolServerResponse) {
-		healthCheckingId = server.id;
+		const state = diagnostics(server.id);
+		if (state.healthChecking) return;
+		state.healthChecking = true;
 		try {
 			const health = await adminApi.checkToolServerHealth(server.id);
+			if (checks.get(server.id) !== state || !catalogs.valid()) return;
 			servers = servers.map((s) =>
 				s.id === server.id
 					? { ...s, healthStatus: health.status, lastHealthCheck: health.lastChecked }
@@ -294,13 +333,14 @@
 				);
 			}
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Health check failed');
+			if (checks.get(server.id) === state && catalogs.valid())
+				toast.error(err instanceof Error ? err.message : 'Health check failed');
 		} finally {
-			healthCheckingId = null;
+			state.healthChecking = false;
 		}
 	}
 
-	function toggleSchema(toolName: string) {
+	function toggleSchema(expandedSchemas: SvelteSet<string>, toolName: string) {
 		if (expandedSchemas.has(toolName)) {
 			expandedSchemas.delete(toolName);
 		} else {
@@ -308,6 +348,13 @@
 		}
 	}
 
+	function destination(endpoint: string) {
+		try {
+			return new URL(endpoint).origin;
+		} catch {
+			return 'Invalid destination';
+		}
+	}
 	function formatSchema(raw: string | null): string {
 		if (!raw) return '';
 		try {
@@ -348,9 +395,9 @@
 		{#if servers.length === 0}
 			<p class="empty-text">No tool servers configured.</p>
 		{:else}
-			<div class="server-list">
-				{#each servers as server (server.id)}
-					<div class="server-card">
+			<div class="server-list catalog-list">
+				{#each servers as server (server.id)}{@const check = checks.get(server.id)}
+					<div class="server-card catalog-row">
 						<div class="server-header">
 							<div class="server-info">
 								<span
@@ -365,15 +412,19 @@
 								<input
 									type="checkbox"
 									checked={server.enabled}
-									onchange={() => toggleEnabled(server)}
+									disabled={toggling.has(server.id)}
+									onchange={(e) => {
+										e.currentTarget.checked = server.enabled;
+										void toggleEnabled(server);
+									}}
 								/>
 								<span class="toggle-text">{server.enabled ? 'Enabled' : 'Disabled'}</span>
 							</label>
 						</div>
 						<div class="server-meta">
-							<span class="meta-item">{server.endpoint}</span>
+							<span class="meta-item">{destination(server.endpoint)}</span>
 							{#if server.description}
-								<span class="meta-item">{server.description}</span>
+								<span class="meta-item"><Description text={server.description} /></span>
 							{/if}
 							<span class="meta-item"
 								>Auth: {server.authStrategy}{server.authCredentialRedacted
@@ -396,67 +447,66 @@
 								>
 							{/if}
 						</div>
-						<div class="server-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(server)}
-								>Edit</button
-							>
-							<button
-								type="button"
-								class="action-link"
-								onclick={() => handleVerify(server)}
-								disabled={verifyingId === server.id}
-							>
-								{verifyingId === server.id ? 'Verifying…' : 'Verify'}
-							</button>
-							<button
-								type="button"
-								class="action-link"
-								onclick={() => handleDiscover(server)}
-								disabled={discoveringId === server.id}
-							>
-								{discoveringId === server.id ? 'Discovering…' : 'Discover'}
-							</button>
-							<button
-								type="button"
-								class="action-link"
-								onclick={() => handleHealthCheck(server)}
-								disabled={healthCheckingId === server.id}
-							>
-								{healthCheckingId === server.id ? 'Checking…' : 'Health'}
-							</button>
-							<button
-								type="button"
-								class="action-link destructive"
-								onclick={() => confirmDelete(server)}>Delete</button
-							>
+						<div class="server-actions catalog-actions">
+							<RowActions edit={() => openEdit(server)}>
+								<button
+									type="button"
+									class="action-link"
+									onclick={() => handleVerify(server)}
+									disabled={check?.verifying}
+								>
+									{check?.verifying ? 'Verifying…' : 'Verify'}
+								</button>
+								<button
+									type="button"
+									class="action-link"
+									onclick={() => handleDiscover(server)}
+									disabled={check?.discovering}
+								>
+									{check?.discovering ? 'Discovering…' : 'Discover'}
+								</button>
+								<button
+									type="button"
+									class="action-link"
+									onclick={() => handleHealthCheck(server)}
+									disabled={check?.healthChecking}
+								>
+									{check?.healthChecking ? 'Checking…' : 'Health'}
+								</button>
+								<button
+									type="button"
+									class="action-link destructive"
+									onclick={() => confirmDelete(server)}>Delete</button
+								>
+							</RowActions>
 						</div>
 
-						{#if verifyingId === server.id}
+						{#if check?.verifying}
 							<div class="inline-panel"><Spinner size="sm" /></div>
 						{/if}
 
-						{#if verifyResult?.serverId === server.id}
+						{#if check?.verify}
 							<div
 								class="inline-panel"
-								class:panel-success={verifyResult.data.success}
-								class:panel-error={!verifyResult.data.success}
+								class:panel-success={check.verify.success}
+								class:panel-error={!check.verify.success}
 							>
-								{#if verifyResult.data.success}
+								{#if check.verify.success}
 									<div class="panel-header">
 										<span class="panel-title">Connection verified</span>
-										<span class="panel-detail">{verifyResult.data.responseTimeMs}ms</span>
+										<span class="panel-detail">{check.verify.responseTimeMs}ms</span>
 									</div>
 									<div class="panel-body">
-										{#if verifyResult.data.serverName}
+										{#if check.verify.serverName}
 											<span class="meta-item"
-												>Server: {verifyResult.data.serverName}
-												{verifyResult.data.serverVersion ?? ''}</span
+												>Server: {check.verify.serverName}
+												{check.verify.serverVersion ?? ''}</span
 											>
 										{/if}
-										<span class="meta-item">Tools: {verifyResult.data.toolCount}</span>
-										{#if verifyResult.data.tools.length > 0}
+										<span class="meta-item">Tools: {check.verify.toolCount}</span>
+										{#if check.verify.tools.length > 0}
 											<ul class="tool-list">
-												{#each verifyResult.data.tools as tool (tool.name)}
+												{#each check.verify.tools as tool (tool.name)}
 													<li>{tool.name}{tool.description ? ` — ${tool.description}` : ''}</li>
 												{/each}
 											</ul>
@@ -467,33 +517,33 @@
 										<span class="panel-title">Verification failed</span>
 									</div>
 									<div class="panel-body">
-										<span class="error-text">{verifyResult.data.errorMessage}</span>
+										<span class="error-text">{check.verify.errorMessage}</span>
 									</div>
 								{/if}
 								<button
 									type="button"
 									class="action-link dismiss-link"
-									onclick={() => (verifyResult = null)}>Dismiss</button
+									onclick={() => (diagnostics(server.id).verify = undefined)}>Dismiss</button
 								>
 							</div>
 						{/if}
 
-						{#if discoveringId === server.id}
+						{#if check?.discovering}
 							<div class="inline-panel"><Spinner size="sm" /></div>
 						{/if}
 
-						{#if discoveryResult?.serverId === server.id}
+						{#if check?.discovery}
 							<div class="inline-panel panel-success">
 								<div class="panel-header">
 									<span class="panel-title"
-										>Discovered {discoveryResult.data.tools.length} tool{discoveryResult.data.tools
-											.length !== 1
+										>Discovered {check.discovery.tools.length} tool{check.discovery.tools.length !==
+										1
 											? 's'
 											: ''}</span
 									>
 								</div>
 								<div class="panel-body">
-									{#each discoveryResult.data.tools as tool (tool.name)}
+									{#each check.discovery.tools as tool (tool.name)}
 										<div class="discovered-tool">
 											<div class="discovered-tool-header">
 												<span class="discovered-tool-name">{tool.name}</span>
@@ -501,16 +551,16 @@
 													<button
 														type="button"
 														class="action-link"
-														onclick={() => toggleSchema(tool.name)}
+														onclick={() => toggleSchema(diagnostics(server.id).schemas, tool.name)}
 													>
-														{expandedSchemas.has(tool.name) ? 'Hide schema' : 'Show schema'}
+														{check.schemas.has(tool.name) ? 'Hide schema' : 'Show schema'}
 													</button>
 												{/if}
 											</div>
 											{#if tool.description}
 												<span class="meta-item">{tool.description}</span>
 											{/if}
-											{#if expandedSchemas.has(tool.name) && tool.inputSchema}
+											{#if check.schemas.has(tool.name) && tool.inputSchema}
 												<pre class="schema-block">{formatSchema(tool.inputSchema)}</pre>
 											{/if}
 										</div>
@@ -519,7 +569,7 @@
 								<button
 									type="button"
 									class="action-link dismiss-link"
-									onclick={() => (discoveryResult = null)}>Dismiss</button
+									onclick={() => (diagnostics(server.id).discovery = undefined)}>Dismiss</button
 								>
 							</div>
 						{/if}
@@ -590,11 +640,14 @@
 								<label class="form-label" for="ts-credential">Credential</label>
 								<input
 									id="ts-credential"
+									autocomplete="new-password"
 									type="password"
 									class="form-input"
 									bind:value={formAuthCredential}
-									placeholder={editingId ? '(unchanged if empty)' : ''}
-								/>
+									placeholder={editingId && !needsCredential ? '(unchanged if empty)' : ''}
+								/>{#if needsCredential}<small
+										>Enter a new credential for the changed destination.</small
+									>{/if}
 							</div>
 						{/if}
 						{#if formAuthStrategy === 'CUSTOM_HEADER'}
@@ -713,21 +766,6 @@
 		margin: 0;
 	}
 
-	.server-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-
-	.server-card {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		padding: var(--space-3);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
 	.server-header {
 		display: flex;
 		align-items: center;
@@ -786,12 +824,6 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.server-actions {
-		display: flex;
-		gap: var(--space-3);
-		padding-top: var(--space-1);
 	}
 
 	.action-link {

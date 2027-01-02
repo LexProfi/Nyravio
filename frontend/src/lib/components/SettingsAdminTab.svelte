@@ -38,13 +38,76 @@
 	import PermissionManagement from './admin/PermissionManagement.svelte';
 
 	let { target }: { target?: 'models' | 'providers' } = $props();
-	let modelsButton: HTMLButtonElement | undefined;
-	let providersButton: HTMLButtonElement | undefined;
+	const sections = [
+		{
+			id: 'models',
+			title: 'Model Management',
+			description: 'Registrations, capabilities and defaults'
+		},
+		{ id: 'providers', title: 'LLM Providers', description: 'Connections and credentials' },
+		{
+			id: 'federation',
+			title: 'Federation Providers',
+			description: 'Single sign-on with OIDC or SAML'
+		},
+		{ id: 'users', title: 'User Management', description: 'Accounts, roles and sign-in activity' },
+		{ id: 'groups', title: 'Group Management', description: 'Membership and group details' },
+		{ id: 'permissions', title: 'Permission Management', description: 'User and group access' },
+		{ id: 'toolservers', title: 'Tool Servers', description: 'MCP connections and diagnostics' },
+		{ id: 'sharing', title: 'Public sharing', description: 'Public links and expiration' },
+		{
+			id: 'background-tasks',
+			title: 'Background Tasks',
+			description: 'Task models and generation prompts'
+		},
+		{
+			id: 'system-prompt',
+			title: 'System Prompt',
+			description: 'Organization instructions and personalization templates'
+		},
+		{
+			id: 'personal-memory',
+			title: 'Personal Memory',
+			description: 'Extraction, retrieval and limits'
+		},
+		{
+			id: 'personal-tool-servers',
+			title: 'Personal Tool Servers',
+			description: 'User connections, trust and audit visibility'
+		},
+		{ id: 'web-search', title: 'Web Search', description: 'Providers, access and result limits' },
+		{
+			id: 'image-generation',
+			title: 'Image Generation',
+			description: 'Providers, quotas and safety filters'
+		},
+		{
+			id: 'speech-to-text',
+			title: 'Speech-to-Text',
+			description: 'Dictation providers and limits'
+		},
+		{ id: 'knowledge-base', title: 'Knowledge Base', description: 'Shared document collections' },
+		{
+			id: 'telemetry',
+			title: 'Context Engine',
+			description: 'Context assembly, token budgets and performance'
+		}
+	];
+	const visibleSections = $derived(
+		sections.filter(
+			(section) => section.id !== 'telemetry' || authService.user?.role === 'SYSTEM_ADMIN'
+		)
+	);
+	const headers: Record<string, HTMLButtonElement> = {};
+	function jump(id: string) {
+		const header = headers[id];
+		if (!header) return;
+		expandedSections.add(id);
+		header.focus({ preventScroll: true });
+		header.scrollIntoView({ block: 'start' });
+	}
 	onMount(() => {
-		const button =
-			target === 'providers' ? providersButton : target === 'models' ? modelsButton : undefined;
-		button?.focus({ preventScroll: true });
-		button?.scrollIntoView({ block: 'center' });
+		if (target) jump(target);
 	});
 	const catalogs = new AdminCatalogs();
 	onDestroy(catalogs.dispose);
@@ -82,605 +145,37 @@
 		<span>These settings affect all users on this instance.</span>
 	</div>
 
-	<button class="section-header" onclick={() => goto('/projects?view=pending')}
-		><span class="section-title">Project deletion requests</span></button
-	>
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			bind:this={modelsButton}
-			onclick={() => toggleSection('models')}
-			aria-expanded={expandedSections.has('models')}
+	<div class="navigation">
+		<select
+			aria-label="Jump to section"
+			onchange={(e) => {
+				jump(e.currentTarget.value);
+				e.currentTarget.value = '';
+			}}
 		>
-			<div class="section-header-text">
-				<h3 class="section-title">Model Management</h3>
-				<p class="section-desc">Register, configure, and manage available AI models</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('models')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('models') || visited.has('models')}<div
-				class="section-body"
-				hidden={!expandedSections.has('models')}
-			>
-				<ModelManagement {catalogs} />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			bind:this={providersButton}
-			onclick={() => toggleSection('providers')}
-			aria-expanded={expandedSections.has('providers')}
+			<option value="">Jump to section…</option>
+			{#each visibleSections as section (section.id)}
+				<option value={section.id}>{section.title}</option>
+			{/each}
+		</select>
+		<button type="button" onclick={() => goto('/projects?view=pending')}
+			>Project deletion requests <span aria-hidden="true">→</span></button
 		>
-			<div class="section-header-text">
-				<h3 class="section-title">LLM Providers</h3>
-				<p class="section-desc">Configure API connections to language model providers</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('providers')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('providers') || visited.has('providers')}<div
-				class="section-body"
-				hidden={!expandedSections.has('providers')}
-			>
-				<ProviderManagement {catalogs} />
-			</div>
-		{/if}
 	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('federation')}
-			aria-expanded={expandedSections.has('federation')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Federation Providers</h3>
-				<p class="section-desc">Configure SSO identity providers (OIDC, SAML)</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('federation')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('federation') || visited.has('federation')}<div
-				class="section-body"
-				hidden={!expandedSections.has('federation')}
-			>
-				<FederationProviders />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('users')}
-			aria-expanded={expandedSections.has('users')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">User Management</h3>
-				<p class="section-desc">Unlock accounts and view user configuration</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('users')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('users') || visited.has('users')}<div
-				class="section-body"
-				hidden={!expandedSections.has('users')}
-			>
-				<UserManagement />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('groups')}
-			aria-expanded={expandedSections.has('groups')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Group Management</h3>
-				<p class="section-desc">Create and manage user groups, assign members</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('groups')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('groups') || visited.has('groups')}<div
-				class="section-body"
-				hidden={!expandedSections.has('groups')}
-			>
-				<GroupManagement {catalogs} />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('permissions')}
-			aria-expanded={expandedSections.has('permissions')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Permission Management</h3>
-				<p class="section-desc">Grant and revoke permissions for users and groups</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('permissions')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('permissions') || visited.has('permissions')}<div
-				class="section-body"
-				hidden={!expandedSections.has('permissions')}
-			>
-				<PermissionManagement {catalogs} />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('toolservers')}
-			aria-expanded={expandedSections.has('toolservers')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Tool Servers</h3>
-				<p class="section-desc">Manage external tool server connections (MCP)</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('toolservers')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('toolservers') || visited.has('toolservers')}<div
-				class="section-body"
-				hidden={!expandedSections.has('toolservers')}
-			>
-				<ToolServers {catalogs} />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('sharing')}
-			aria-expanded={expandedSections.has('sharing')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Public sharing</h3>
-				<p class="section-desc">Control anonymous conversation links and their default lifetime</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('sharing')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('sharing') || visited.has('sharing')}<div
-				class="section-body"
-				hidden={!expandedSections.has('sharing')}
-			>
-				<SharingSettings />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('background-tasks')}
-			aria-expanded={expandedSections.has('background-tasks')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Background Tasks</h3>
-				<p class="section-desc">Configure auto-titling, task models, and generation parameters</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('background-tasks')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('background-tasks') || visited.has('background-tasks')}<div
-				class="section-body"
-				hidden={!expandedSections.has('background-tasks')}
-			>
-				<BackgroundTasksConfig {catalogs} />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('system-prompt')}
-			aria-expanded={expandedSections.has('system-prompt')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">System Prompt</h3>
-				<p class="section-desc">
-					Configure tenant default instructions and thread override behavior
-				</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('system-prompt')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('system-prompt') || visited.has('system-prompt')}<div
-				class="section-body"
-				hidden={!expandedSections.has('system-prompt')}
-			>
-				<SystemPromptConfig /><ResponsePreferences />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('personal-memory')}
-			aria-expanded={expandedSections.has('personal-memory')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Personal Memory</h3>
-				<p class="section-desc">Manage memory extraction, injection, and retrieval settings</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('personal-memory')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('personal-memory') || visited.has('personal-memory')}<div
-				class="section-body"
-				hidden={!expandedSections.has('personal-memory')}
-			>
-				<PersonalMemoryConfig />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('personal-tool-servers')}
-			aria-expanded={expandedSections.has('personal-tool-servers')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Personal Tool Servers</h3>
-				<p class="section-desc">
-					Control user-managed MCP server access, trust, and audit visibility
-				</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('personal-tool-servers')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('personal-tool-servers') || visited.has('personal-tool-servers')}<div
-				class="section-body"
-				hidden={!expandedSections.has('personal-tool-servers')}
-			>
-				<PersonalToolServersConfig />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('web-search')}
-			aria-expanded={expandedSections.has('web-search')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Web Search</h3>
-				<p class="section-desc">Choose a search provider, model access, and result limits</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('web-search')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('web-search') || visited.has('web-search')}<div
-				class="section-body"
-				hidden={!expandedSections.has('web-search')}
-			>
-				<WebSearchConfig />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('image-generation')}
-			aria-expanded={expandedSections.has('image-generation')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Image Generation</h3>
-				<p class="section-desc">Configure image generation providers, quotas, and safety filters</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('image-generation')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('image-generation') || visited.has('image-generation')}<div
-				class="section-body"
-				hidden={!expandedSections.has('image-generation')}
-			>
-				<ImageGenerationConfig />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('speech-to-text')}
-			aria-expanded={expandedSections.has('speech-to-text')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Speech-to-Text</h3>
-				<p class="section-desc">Configure voice dictation via Whisper-compatible providers</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('speech-to-text')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('speech-to-text') || visited.has('speech-to-text')}<div
-				class="section-body"
-				hidden={!expandedSections.has('speech-to-text')}
-			>
-				<SpeechToTextConfig />
-			</div>
-		{/if}
-	</div>
-
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('knowledge-base')}
-			aria-expanded={expandedSections.has('knowledge-base')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Knowledge Base</h3>
-				<p class="section-desc">Manage organization-wide shared document collections</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('knowledge-base')}
-				aria-hidden="true"
-			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('knowledge-base') || visited.has('knowledge-base')}<div
-				class="section-body"
-				hidden={!expandedSections.has('knowledge-base')}
-			>
-				<KnowledgeBase />
-			</div>
-		{/if}
-	</div>
-
-	{#if authService.user?.role === 'SYSTEM_ADMIN'}<div class="admin-section">
+	{#each visibleSections as section (section.id)}
+		{@const expanded = expandedSections.has(section.id)}
+		<div class="admin-section">
 			<button
 				type="button"
 				class="section-header"
-				onclick={() => toggleSection('telemetry')}
-				aria-expanded={expandedSections.has('telemetry')}
+				bind:this={headers[section.id]}
+				onclick={() => toggleSection(section.id)}
+				aria-expanded={expanded}
 			>
-				<div class="section-header-text">
-					<h3 class="section-title">Context Engine</h3>
-					<p class="section-desc">
-						Context assembly telemetry and performance metrics. The engine is enabled by default and
-						manages token budgets, compression thresholds, and content prioritization.
-					</p>
-				</div>
+				<span class="section-header-text">
+					<span class="section-title">{section.title}</span>
+					<span class="section-desc">{section.description}</span>
+				</span>
 				<svg
 					width="16"
 					height="16"
@@ -691,23 +186,114 @@
 					stroke-linecap="round"
 					stroke-linejoin="round"
 					class="chevron"
-					class:expanded={expandedSections.has('telemetry')}
+					class:expanded
 					aria-hidden="true"
 				>
 					<polyline points="6 9 12 15 18 9" />
 				</svg>
 			</button>
-			{#if expandedSections.has('telemetry') || visited.has('telemetry')}<div
-					class="section-body"
-					hidden={!expandedSections.has('telemetry')}
-				>
-					<ContextEngineTelemetry {catalogs} />
+			{#if expanded || visited.has(section.id)}
+				<div class="section-body" hidden={!expanded}>
+					{#if section.id === 'models'}<ModelManagement {catalogs} />
+					{:else if section.id === 'providers'}<ProviderManagement {catalogs} />
+					{:else if section.id === 'federation'}<FederationProviders />
+					{:else if section.id === 'users'}<UserManagement />
+					{:else if section.id === 'groups'}<GroupManagement {catalogs} />
+					{:else if section.id === 'permissions'}<PermissionManagement {catalogs} />
+					{:else if section.id === 'toolservers'}<ToolServers {catalogs} />
+					{:else if section.id === 'sharing'}<SharingSettings />
+					{:else if section.id === 'background-tasks'}<BackgroundTasksConfig {catalogs} />
+					{:else if section.id === 'system-prompt'}<SystemPromptConfig /><ResponsePreferences />
+					{:else if section.id === 'personal-memory'}<PersonalMemoryConfig />
+					{:else if section.id === 'personal-tool-servers'}<PersonalToolServersConfig />
+					{:else if section.id === 'web-search'}<WebSearchConfig />
+					{:else if section.id === 'image-generation'}<ImageGenerationConfig {catalogs} />
+					{:else if section.id === 'speech-to-text'}<SpeechToTextConfig {catalogs} />
+					{:else if section.id === 'knowledge-base'}<KnowledgeBase />
+					{:else if section.id === 'telemetry'}<ContextEngineTelemetry {catalogs} />{/if}
 				</div>
 			{/if}
-		</div>{/if}
+		</div>
+	{/each}
 </div>
 
 <style>
+	.admin-settings {
+		container-type: inline-size;
+		overflow-wrap: anywhere;
+	}
+	.admin-settings :global(.server-header),
+	.admin-settings :global(.provider-header) {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.admin-settings :global(.meta-item),
+	.admin-settings :global(.server-info) {
+		min-width: 0;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.admin-settings :global(table:is(.user-table, .group-table, .grants-table, .member-table)) {
+		width: 100%;
+		table-layout: fixed;
+	}
+	.admin-settings
+		:global(table:is(.user-table, .group-table, .grants-table, .member-table) :is(th, td)) {
+		min-width: 0;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.admin-settings :global(.group-table > thead th:first-child) {
+		width: 28%;
+	}
+	.admin-settings :global(.group-table > thead th:last-child) {
+		width: 6rem;
+	}
+	@container (max-width:36rem) {
+		.admin-settings :global(:is(.group-table, .grants-table)),
+		.admin-settings :global(:is(.group-table, .grants-table) > tbody) {
+			display: block;
+		}
+
+		.admin-settings :global(:is(.group-table, .grants-table) > thead) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			clip-path: inset(50%);
+			overflow: hidden;
+		}
+		.admin-settings :global(:is(.group-table, .grants-table) > tbody > tr) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			padding: var(--space-2) 0;
+			border-bottom: 1px solid var(--color-border-subtle);
+		}
+		.admin-settings :global(:is(.group-table, .grants-table) > tbody > tr > td) {
+			border: 0;
+			padding: var(--space-1);
+			grid-column: 1/-1;
+		}
+		.admin-settings
+			:global(:is(.group-table, .grants-table) > tbody > tr > td:first-child:not([colspan])) {
+			grid-column: 1;
+		}
+		.admin-settings :global(:is(.group-table, .grants-table) > tbody > tr > td.actions-cell) {
+			grid-column: 2;
+			grid-row: 1;
+		}
+		.admin-settings
+			:global(
+				:is(.group-table, .grants-table)
+					> tbody
+					> tr
+					> td[data-label]:not(:first-child, .actions-cell)::before
+			) {
+			content: attr(data-label) ' · ';
+			color: var(--color-text-secondary);
+		}
+	}
+
 	.admin-settings :global(.form-card) {
 		min-width: 0;
 		max-height: min(85dvh, 100%);
@@ -730,36 +316,27 @@
 		flex-wrap: wrap;
 	}
 
-	.admin-settings {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
-	}
-
 	.admin-notice {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		padding: var(--space-2_5) var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--color-feedback-warning-bg);
-		border: 1px solid var(--color-feedback-warning-border);
-		color: var(--color-feedback-warning-fg);
+		color: var(--color-text-secondary);
 		font-size: var(--font-size-xs);
 	}
-
-	.admin-section {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-lg);
-		overflow: hidden;
+	.admin-notice svg {
+		color: var(--color-feedback-warning-fg);
+		flex: none;
 	}
-
+	.admin-section {
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
 	.section-header {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		width: 100%;
-		padding: var(--space-3) var(--space-4);
+		padding: var(--space-3) var(--space-1);
+		gap: var(--space-3);
 		border: none;
 		background: none;
 		cursor: pointer;
@@ -791,13 +368,13 @@
 
 	.section-desc {
 		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
+		color: var(--color-text-secondary);
 		margin: 0;
 	}
 
 	.chevron {
 		flex-shrink: 0;
-		color: var(--color-text-tertiary);
+		color: var(--color-text-secondary);
 		transition: transform var(--duration-fast) var(--ease-out);
 	}
 
@@ -806,14 +383,186 @@
 	}
 
 	.section-body {
-		padding: var(--space-4);
-		border-top: 1px solid var(--color-border-subtle);
+		padding: var(--space-1) var(--space-1) var(--space-4);
 	}
 
 	@media (prefers-reduced-motion: reduce) {
 		.section-header,
 		.chevron {
 			transition: none;
+		}
+	}
+
+	.navigation {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		padding-block: var(--space-3);
+		border-bottom: 1px solid var(--color-border-subtle);
+		font-size: var(--font-size-sm);
+	}
+	.navigation select {
+		padding: var(--space-1_5) var(--space-2);
+		background: var(--color-surface-elevated);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		color: var(--color-text-primary);
+	}
+	.navigation button {
+		color: var(--color-accent-emphasis);
+		cursor: pointer;
+		padding-block: var(--space-1);
+	}
+	.navigation button:hover {
+		text-decoration: underline;
+	}
+	.section-header[aria-expanded='true'] .chevron {
+		color: var(--color-accent-emphasis);
+	}
+	@container (min-width:46rem) {
+		.section-header-text {
+			display: grid;
+			grid-template-columns: 13rem 1fr;
+			align-items: baseline;
+			gap: var(--space-3);
+		}
+	}
+	.admin-settings :global(.toolbar-left) {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		flex: 1 1 15rem;
+		gap: var(--space-2);
+	}
+	.admin-settings :global(.toolbar-left .search-input) {
+		order: -1;
+		flex: 1 1 10rem;
+		max-width: 20rem;
+		font-size: var(--font-size-sm);
+	}
+	.admin-settings :global(.section-toolbar) {
+		gap: var(--space-2);
+	}
+	.admin-settings
+		:global(
+			:is(
+				.user-table-wrapper,
+				.group-table-wrapper,
+				.records-table-wrapper,
+				.kb-list,
+				.catalog-list,
+				.table-wrapper
+			)
+		) {
+		position: relative;
+		max-height: min(62dvh, 38rem);
+		overflow: auto;
+		scrollbar-width: thin;
+		scroll-padding-top: 2.75rem;
+		border-block: 1px solid var(--color-border-subtle);
+	}
+	.admin-settings :global(:is(.user-table, .group-table, .grants-table, .records-table) > thead) {
+		top: 0;
+		z-index: 1;
+		background: var(--color-surface);
+	}
+	.admin-settings :global(:is(.user-table, .group-table, .grants-table, .records-table) th) {
+		color: var(--color-text-secondary);
+		font-weight: var(--font-weight-semibold);
+	}
+	.admin-settings :global(.catalog-row) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: var(--space-1) var(--space-3);
+		padding: var(--space-3) var(--space-2);
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	.admin-settings :global(.catalog-row:hover),
+	.admin-settings :global(.catalog-row:focus-within) {
+		background: var(--color-state-hover-bg);
+	}
+	.admin-settings :global(.catalog-row > *) {
+		min-width: 0;
+		grid-column: 1/-1;
+	}
+	.admin-settings :global(.catalog-row > :first-child) {
+		grid-column: 1;
+		flex-wrap: wrap;
+	}
+	.admin-settings :global(.catalog-row > .catalog-actions) {
+		grid-column: 2;
+		grid-row: 1;
+		display: flex;
+		align-items: center;
+	}
+	.admin-settings
+		:global(:is(.provider-info, .model-identity, .server-info, .server-meta, .provider-meta)) {
+		flex-wrap: wrap;
+		min-width: 0;
+	}
+	.admin-settings :global(:is(.server-meta, .provider-meta)) {
+		flex-direction: row;
+		gap: var(--space-1) var(--space-3);
+	}
+	.admin-settings :global(:is(.model-pills, .tag-pills, .tool-list, .panel-body)) {
+		max-height: 14rem;
+		overflow: auto;
+	}
+	.admin-settings :global(.config-form > .form-section + .form-section) {
+		border-top: 1px solid var(--color-border-subtle);
+		padding-top: var(--space-4);
+	}
+	.admin-settings :global(.form-hint) {
+		line-height: var(--leading-relaxed);
+		max-width: 76ch;
+	}
+	@container (min-width:36.01rem) {
+		.admin-settings :global(:is(.group-table, .grants-table) > thead) {
+			position: sticky;
+		}
+	}
+	@container (min-width:45.01rem) {
+		.admin-settings :global(.user-table > thead) {
+			position: sticky;
+		}
+	}
+	.admin-settings :global(.records-table > thead) {
+		position: sticky;
+	}
+	@media (pointer: coarse) {
+		.admin-settings :global(.group-table > thead th:last-child) {
+			width: 7.5rem;
+		}
+	}
+	.admin-settings :global(.config-panel) {
+		max-width: 50rem;
+		margin-inline: auto;
+	}
+	.admin-settings :global(.config-panel textarea) {
+		line-height: var(--leading-relaxed);
+	}
+	.admin-settings :global(.form-overlay .form-body > .form-row:has(.form-value)) {
+		display: grid;
+		grid-template-columns: minmax(5rem, 25%) minmax(0, 1fr);
+		align-items: baseline;
+	}
+
+	@container (max-width:32rem) {
+		.admin-settings :global(.section-toolbar .toolbar-left) {
+			display: contents;
+		}
+		.admin-settings :global(.toolbar-left .search-input) {
+			flex-basis: 100%;
+			max-width: none;
+		}
+		.admin-settings :global(.toolbar-left .model-count) {
+			white-space: nowrap;
+		}
+		.admin-settings :global(.section-toolbar:has(.toolbar-left) > button) {
+			margin-left: auto;
 		}
 	}
 </style>

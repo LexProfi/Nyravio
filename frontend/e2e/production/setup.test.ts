@@ -76,6 +76,7 @@ test('first administrator configures a streaming model in one document', async (
 	await select.selectOption('0');
 	await page.getByLabel('Inherit global limit').check();
 	await button('Create').click();
+	await page.locator('.model-card').getByRole('button', { name: 'More actions' }).click();
 	await button('Set default').click();
 	await expect(page.locator('.model-card')).toContainText('Default');
 	await button('Back to chat').click();
@@ -104,12 +105,14 @@ test('first administrator configures a streaming model in one document', async (
 		)
 	).toBe('Streaming confirmed');
 	await settings();
-	await page.getByText('Background Tasks', { exact: true }).click();
+	await page.getByRole('button', { name: /^Background Tasks/ }).click();
 	await expect(page.locator('#bt-local-model')).toContainText('Browser model');
-	await page.locator('.model-card').getByText('Edit').click();
+	await page.locator('.model-card').getByRole('button', { name: 'Edit', exact: true }).click();
 	await page.locator('#m-name').fill('Renamed model');
 	await page.getByRole('dialog').getByText('Save changes').click();
+	await expect(page.locator('.model-card')).toContainText('Renamed model');
 	await expect(page.locator('#bt-local-model')).toContainText('Renamed model');
+	await expect(page.locator('#bt-external-model')).toContainText('Renamed model');
 	await button('Back to chat').click();
 	await button('New chat').click();
 	await button('Select model').click();

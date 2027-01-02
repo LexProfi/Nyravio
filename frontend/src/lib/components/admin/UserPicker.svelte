@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import Button from '../Button.svelte';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type { UserAdminPage } from '#lib/admin/types.ts';
 	let { onselect }: { onselect: (id: string) => void } = $props();
@@ -41,49 +42,75 @@
 	});
 </script>
 
-<label
-	>Search by name or email<input
-		class="form-input"
-		type="search"
-		bind:value={query}
-		oninput={() => {
-			page = 0;
-			onselect('');
-		}}
-	/></label
->
-{#if error}<span role="alert">Unable to load users</span>
-{:else if results}
-	<select aria-label="User" class="form-input" onchange={(e) => onselect(e.currentTarget.value)}>
-		<option value="">{results.content.length ? 'Select a user' : 'No matching users'}</option>
-		{#each results.content as user (user.id)}<option value={user.id}
-				>{user.displayName} · {user.email}</option
-			>{/each}
-	</select>
-	{#if results.totalElements > 15}
-		<button
-			type="button"
-			disabled={!page}
-			onclick={() => {
-				page--;
+<div class="picker">
+	<label
+		>Search by name or email<input
+			class="form-input"
+			type="search"
+			bind:value={query}
+			oninput={() => {
+				page = 0;
 				onselect('');
-			}}>Previous</button
-		>
-		<button
-			type="button"
-			disabled={(page + 1) * 15 >= results.totalElements}
-			onclick={() => {
-				page++;
-				onselect('');
-			}}>Next</button
-		>
-	{/if}
-{:else}<span role="status">Loading users…</span>{/if}
+			}}
+		/></label
+	>
+	{#if error}<span role="alert">Unable to load users</span>
+	{:else if results}
+		<select aria-label="User" class="form-input" onchange={(e) => onselect(e.currentTarget.value)}>
+			<option value="">{results.content.length ? 'Select a user' : 'No matching users'}</option>
+			{#each results.content as user (user.id)}<option value={user.id}
+					>{user.displayName} · {user.email}</option
+				>{/each}
+		</select>
+		{#if results.totalElements > 15}<div class="pages">
+				<Button
+					size="sm"
+					variant="ghost"
+					type="button"
+					disabled={!page}
+					onclick={() => {
+						page--;
+						onselect('');
+					}}>Previous</Button
+				>
+				<span>Page {page + 1} of {results.totalPages}</span><Button
+					size="sm"
+					variant="ghost"
+					disabled={(page + 1) * 15 >= results.totalElements}
+					onclick={() => {
+						page++;
+						onselect('');
+					}}>Next</Button
+				>
+			</div>
+		{/if}
+	{:else}<span role="status">Loading users…</span>{/if}
+</div>
 
 <style>
+	.picker {
+		min-width: 0;
+		width: 100%;
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+	}
+	.pages {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: center;
+		justify-content: flex-end;
+		font-size: var(--font-size-xs);
+	}
+
 	input,
 	select {
 		display: block;
+		padding: var(--space-2) var(--space-3);
+		background: var(--color-surface-elevated);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		color: var(--color-text-primary);
 		width: 100%;
 		max-width: 100%;
 		margin-block: var(--space-2);

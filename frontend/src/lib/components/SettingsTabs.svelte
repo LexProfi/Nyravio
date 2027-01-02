@@ -30,14 +30,20 @@
 	} = $props();
 
 	let viewport = $state(0);
+	function reveal(id: string) {
+		const element = document.getElementById('tab-' + id);
+		const strip = element?.parentElement;
+		if (!element || !strip) return;
+		const bounds = strip.getBoundingClientRect(),
+			tab = element.getBoundingClientRect();
+		if (tab.left < bounds.left) strip.scrollLeft += tab.left - bounds.left;
+		else if (tab.right > bounds.right) strip.scrollLeft += tab.right - bounds.right;
+	}
+
 	$effect(() => {
 		const id = activeTab;
 		if (!viewport) return;
-		const frame = requestAnimationFrame(() =>
-			document
-				.getElementById('tab-' + id)
-				?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-		);
+		const frame = requestAnimationFrame(() => reveal(id));
 		return () => cancelAnimationFrame(frame);
 	});
 	function handleKeydown(e: KeyboardEvent) {
@@ -63,8 +69,8 @@
 		if (nextIndex >= 0) {
 			onchange(enabledTabs[nextIndex].id);
 			const el = document.getElementById(`tab-${enabledTabs[nextIndex].id}`);
-			el?.focus();
-			el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+			el?.focus({ preventScroll: true });
+			reveal(enabledTabs[nextIndex].id);
 		}
 	}
 </script>
@@ -105,24 +111,24 @@
 		scrollbar-width: thin;
 		gap: var(--space-1);
 		border-bottom: 1px solid var(--color-border-subtle);
-		margin-bottom: var(--space-6);
+		margin-bottom: var(--space-4);
 		position: sticky;
 		top: 0;
-		z-index: 1;
+		z-index: 3;
 		background: var(--color-bg);
 	}
 
 	.tab-button {
 		flex-shrink: 0;
 		white-space: nowrap;
-		padding: var(--space-2_5) var(--space-4);
+		padding: var(--space-2) var(--space-3);
 		min-height: var(--space-11);
 		border: none;
 		background: none;
 		font-family: var(--font-sans);
 		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-medium);
-		color: var(--color-text-tertiary);
+		color: var(--color-text-secondary);
 		cursor: pointer;
 		position: relative;
 		border-bottom: 2px solid transparent;

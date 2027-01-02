@@ -204,7 +204,7 @@ test.describe('Admin settings — LLM Providers', () => {
 		const adminTab = page.getByRole('tab', { name: /admin/i });
 		await adminTab.click();
 
-		await expect(page.getByText(/LLM Providers/i)).toBeVisible();
+		await expect(page.getByRole('button', { name: /^LLM Providers/i })).toBeVisible();
 	});
 
 	test('expanding LLM Providers shows existing provider', async ({ page }) => {
@@ -250,6 +250,7 @@ test.describe('Admin settings — LLM Providers', () => {
 		const section = page.locator('button[aria-expanded]').filter({ hasText: /^LLM Providers/i });
 		await ensureExpanded(section);
 
+		await page.locator('.provider-card').getByRole('button', { name: 'More actions' }).click();
 		const testBtn = page.getByText('Test connection');
 		if (await testBtn.isVisible()) {
 			const reqPromise = page.waitForRequest(
@@ -360,6 +361,7 @@ test.describe('Admin settings — Model Management', () => {
 		const section = page.locator('button[aria-expanded]').filter({ hasText: /^Model Management/i });
 		await ensureExpanded(section);
 
+		await page.locator('.model-card').first().getByRole('button', { name: 'More actions' }).click();
 		const deleteBtn = page.getByText('Delete').first();
 		if (await deleteBtn.isVisible()) {
 			await deleteBtn.click();
@@ -653,8 +655,8 @@ test.describe('Admin — config sections checkbox interaction', () => {
 			await expect.poll(() => writes.length).toBe(1);
 			await page.getByRole('button', { name: 'Review saved settings' }).click();
 			await expect(page.locator('.config-panel pre')).toContainText(String(latest));
-			page.once('dialog', (d) => d.accept());
 			await page.getByRole('button', { name: 'Save draft against reviewed version' }).click();
+			await page.getByRole('alertdialog').getByRole('button', { name: 'Replace settings' }).click();
 			await expect.poll(() => writes.length).toBe(2);
 			for (const write of writes) {
 				expect(write[field]).toBe(21);
@@ -729,17 +731,45 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		await save.click();
 		await expect.poll(() => writes).toEqual(['initial', 'initial']);
 		revision = 'newer';
-		page.once('dialog', (d) => d.accept());
 		await replace.click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Replace settings' }).click();
 		await expect(review).toBeVisible();
 		await expect(input).toHaveValue('My draft');
 		await review.click();
 		await input.fill('My draft with edits');
-		page.once('dialog', (d) => d.accept());
 		await replace.click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Replace settings' }).click();
 		await expect.poll(() => writes).toEqual(['initial', 'initial', 'concurrent', 'newer']);
 		await expect(input).toHaveValue('My draft with edits');
 		await expect(review).toBeHidden();
+	});
+	test('template drafts survive navigation, editor expansion and a narrow viewport', async ({
+		page
+	}) => {
+		await page.route('**/api/admin/config/user-preferences', (r) =>
+			r.fulfill({ json: { value: {} } })
+		);
+		await goToAdminAndExpand(page, 'System Prompt');
+		await page.getByText('Personalization templates', { exact: true }).click();
+		const input = page.getByLabel('Concise answers', { exact: true });
+		const draft = 'word'.repeat(500);
+		await input.fill(draft);
+		await page.getByRole('button', { name: 'Expand editor' }).click();
+		await expect(input).toHaveAttribute('rows', '16');
+		await page.getByRole('button', { name: 'Formal tone' }).click();
+		await page.getByLabel('Formal tone', { exact: true }).fill('Formal draft');
+		const jump = page.getByRole('combobox', { name: 'Jump to section' });
+		await jump.selectOption('users');
+		await expect(page.getByRole('button', { name: /^User Management/ })).toBeFocused();
+		await page.setViewportSize({ width: 360, height: 740 });
+		await jump.selectOption('system-prompt');
+		const picker = page.getByRole('combobox', { name: 'Choose template' });
+		await picker.selectOption('verbosity.concise');
+		await expect(input).toHaveValue(draft);
+		await expect(input).toHaveAttribute('rows', '8');
+		expect(await input.evaluate((el) => el.clientWidth)).toBeGreaterThan(220);
+		await picker.selectOption('formality.formal');
+		await expect(page.getByLabel('Formal tone', { exact: true })).toHaveValue('Formal draft');
 	});
 	test('personalization displays a default, saves a custom template and restores inheritance', async ({
 		page
@@ -972,7 +1002,9 @@ test.describe('Admin — tab switching stability', () => {
 	test('tenant administrators cannot access context telemetry', async ({ page }) => {
 		await navigateTo(page, '/settings');
 		await page.getByRole('tab', { name: /admin/i }).click();
-		await expect(page.locator('.admin-settings button[aria-expanded]')).toHaveCount(16);
+		await expect(page.locator('.admin-section > button.section-header[aria-expanded]')).toHaveCount(
+			16
+		);
 		await expect(page.getByText('Context Engine', { exact: true })).toHaveCount(0);
 	});
 });
@@ -984,7 +1016,7 @@ test.describe('System administration', () => {
 		await page.getByRole('tab', { name: /admin/i }).click();
 		await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
 
-		const headers = page.locator('.admin-settings button[aria-expanded]');
+		const headers = page.locator('.admin-section > button.section-header[aria-expanded]');
 		await expect(headers).toHaveCount(17);
 		await expect(headers.filter({ hasText: 'Public sharing' })).toHaveCount(1);
 		const telemetry = headers.filter({ hasText: 'Context Engine' });
@@ -1158,7 +1190,7 @@ test.describe('Related admin catalogs', () => {
 		});
 		await goToAdminAndExpand(page, 'Background Tasks');
 		await expect(page.locator('#bt-local-model')).toContainText('Old');
-		await page.locator('.model-card').getByText('Edit').click();
+		await page.locator('.model-card').getByRole('button', { name: 'Edit', exact: true }).click();
 		await page.locator('#m-name').fill('New name');
 		await page.getByRole('dialog').getByText('Save changes').click();
 		await expect(page.locator('.model-card')).toContainText('New name');
@@ -1180,7 +1212,7 @@ test.describe('Related admin catalogs', () => {
 		await goToAdminAndExpand(page, 'Permission Management');
 		await page.getByText('Group', { exact: true }).click();
 		await expect(page.getByText('No groups available.')).toBeVisible();
-		await page.getByText('Group Management', { exact: true }).click();
+		await page.getByRole('button', { name: /^Group Management/ }).click();
 		await page.getByRole('button', { name: 'Create group' }).click();
 		await page.getByPlaceholder('Group name').fill('Field');
 		await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
@@ -1199,6 +1231,11 @@ test.describe('Related admin catalogs', () => {
 		const started = page.waitForRequest('**/api/permissions/grants?*');
 		await page.getByRole('button', { name: 'Load', exact: true }).click();
 		await started;
+		await page
+			.getByRole('row')
+			.filter({ hasText: 'Field' })
+			.getByRole('button', { name: 'More actions' })
+			.click();
 		await page.getByRole('row').filter({ hasText: 'Field' }).getByText('Delete').click();
 		await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
 		await expect(target).toHaveCount(0);
@@ -1232,9 +1269,10 @@ test.describe('Related admin catalogs', () => {
 			route.fulfill({ json: { ...route.request().postDataJSON(), connectionIndex: 0 } })
 		);
 		await goToAdminAndExpand(page, 'LLM Providers');
+		await page.locator('.provider-card').getByRole('button', { name: 'More actions' }).click();
 		await page.getByText('Test connection').click();
 		await expect(page.getByText('Metadata verified. Generation was not tested.')).toBeVisible();
-		await page.locator('.provider-card').getByText('Edit').click();
+		await page.locator('.provider-card').getByRole('button', { name: 'Edit', exact: true }).click();
 		await page.locator('#p-url').fill('https://example.org');
 		await page.getByRole('dialog').getByText('Save changes').click();
 		await expect(page.locator('.provider-url')).toHaveText('OpenAI compatible · example.org');
@@ -1246,7 +1284,7 @@ test.describe('Related admin catalogs', () => {
 		);
 		await goToAdminAndExpand(page, 'Background Tasks');
 		const card = page.locator('.model-card');
-		await card.getByText('Edit').click();
+		await card.getByRole('button', { name: 'Edit', exact: true }).click();
 		await page.locator('#m-name').fill('Conflicting name');
 		await page.getByRole('dialog').getByText('Save changes').click();
 		await expect(page.getByText('Name already in use', { exact: false }).first()).toBeVisible();
@@ -1255,7 +1293,7 @@ test.describe('Related admin catalogs', () => {
 		await page.getByRole('button', { name: 'Discard changes' }).click();
 		await expect(card).toContainText('GPT-4o');
 		await expect(page.locator('#bt-local-model')).not.toContainText('Conflicting name');
-		await card.getByText('Edit').click();
+		await card.getByRole('button', { name: 'Edit', exact: true }).click();
 		await expect(page.locator('#m-name')).toHaveValue('GPT-4o');
 		await expect(page.locator('#m-provider')).toHaveValue('0');
 	});
@@ -1273,9 +1311,10 @@ test.describe('Related admin catalogs', () => {
 		);
 		await goToAdminAndExpand(page, 'LLM Providers');
 		const started = page.waitForRequest('**/api/admin/llm-providers/0/test');
+		await page.locator('.provider-card').getByRole('button', { name: 'More actions' }).click();
 		await page.getByText('Test connection').click();
 		await started;
-		await page.locator('.provider-card').getByText('Edit').click();
+		await page.locator('.provider-card').getByRole('button', { name: 'Edit', exact: true }).click();
 		await page.locator('#p-url').fill('https://changed.example.org');
 		await page.getByRole('dialog').getByText('Save changes').click();
 		await expect(page.locator('.provider-url')).toHaveText(
@@ -1432,6 +1471,7 @@ for (const allowed of [true, false]) {
 		await goToAdminAndExpand(page, 'Model Management');
 		await checked;
 		await expect(page.locator('.model-card')).toContainText('Alpha');
+		await page.locator('.model-card').first().getByRole('button', { name: 'More actions' }).click();
 		await expect(page.getByRole('button', { name: 'Set default', exact: true })).toHaveCount(
 			allowed ? 1 : 0
 		);
@@ -1455,7 +1495,7 @@ test('editing a federation provider preserves its inactive role attribute', asyn
 		return r.fulfill({ json: provider });
 	});
 	await goToAdminAndExpand(page, 'Federation Providers');
-	await page.locator('.provider-card').getByText('Edit', { exact: true }).click();
+	await page.locator('.provider-card').getByRole('button', { name: 'Edit', exact: true }).click();
 	await expect(page.locator('#fed-role-attr')).toBeDisabled();
 	await page.locator('#fed-name').fill('Office renamed');
 	await page.getByRole('dialog').getByRole('button', { name: 'Save changes' }).click();
@@ -1492,5 +1532,207 @@ test('tenant sharing policy validates whole hours and submits the loaded revisio
 	await hours.fill('48');
 	await page.getByLabel('Allow public links').uncheck();
 	await save.click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Disable sharing' }).click();
 	await expect(page.getByText('Sharing settings saved.')).toBeVisible();
+});
+
+test('narrow group rows use the available width and keep long descriptions readable', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page);
+	await mockAdminEndpoints(page);
+	const description = 'Long description '.repeat(80) + 'Final line';
+	await page.route('**/api/groups', (r) =>
+		r.fulfill({
+			json: [
+				{
+					id: 'one',
+					name: 'Engineering'.repeat(6),
+					description,
+					memberCount: 1,
+					createdAt: '2026-01-01'
+				}
+			]
+		})
+	);
+	await goToAdminAndExpand(page, 'Group Management');
+	const table = page.locator('.group-table');
+	const name = table.locator('.name-cell');
+	await expect(name).toBeVisible();
+	for (const width of [320, 390, 768]) {
+		await page.setViewportSize({ width, height: 720 });
+		expect(await name.evaluate((el) => el.clientWidth)).toBeGreaterThan(120);
+		expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+	}
+	await table.getByRole('button', { name: 'Show more' }).click();
+	await expect(table).toContainText('Final line');
+	await table.getByRole('button', { name: 'Show less' }).click();
+	await expect(table).not.toContainText('Final line');
+});
+test('instructions and keyboard actions stay with the selected user across reversed responses', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page);
+	await mockAdminEndpoints(page);
+	const users = ['a', 'b'].map((id) => ({
+		id,
+		email: id + '@example.test',
+		displayName: id.repeat(95),
+		role: 'USER',
+		enabled: true,
+		createdAt: new Date().toISOString()
+	}));
+	await page.route(/\/api\/admin\/users\?/, (r) =>
+		r.fulfill({ json: { content: users, totalElements: 2, totalPages: 1, number: 0 } })
+	);
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	await page.route('**/custom-instructions', async (r) => {
+		const userId = r.request().url().split('/').at(-2);
+		if (userId === 'a') await gate;
+		await r.fulfill({ json: { userId, customInstructions: 'Instructions for ' + userId } });
+	});
+	await goToAdminAndExpand(page, 'User Management');
+	const rows = page.locator('.user-table tr').filter({ hasText: '@example.test' });
+	const actions = rows.first().getByRole('button', { name: 'More actions' });
+	for (const width of [320, 360, 390, 768, 1024, 1280, 1440, 1920]) {
+		await page.setViewportSize({ width, height: 720 });
+		await expect(actions).toBeVisible();
+		expect(
+			await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+		).toBeLessThanOrEqual(1);
+		expect(
+			await rows
+				.first()
+				.evaluate(
+					(el) => el.getBoundingClientRect().top - el.closest('table')!.getBoundingClientRect().top
+				)
+		).toBeLessThan(54);
+		expect(
+			await page.locator('.user-table-wrapper').evaluate((el) => el.scrollWidth - el.clientWidth)
+		).toBeLessThanOrEqual(1);
+	}
+	await expect(page.getByRole('columnheader', { name: 'Last active' })).toBeVisible();
+	await actions.focus();
+	await expect(rows.first().getByRole('tooltip')).toHaveText('More actions');
+	await actions.press('Enter');
+	const menu = rows.first().getByRole('group', { name: 'More actions' });
+	await expect(menu).toBeVisible();
+	expect(
+		await menu.evaluate((e) => {
+			const r = e.getBoundingClientRect();
+			return (
+				r.left >= 0 &&
+				r.right <= innerWidth &&
+				r.bottom <= innerHeight &&
+				r.top >= 0 &&
+				e.contains(document.elementFromPoint(r.left + 5, r.top + 5))
+			);
+		})
+	).toBe(true);
+	await page.keyboard.press('End');
+	await expect(menu.getByText('Disable')).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(actions).toBeFocused();
+	const first = page.waitForRequest('**/a/custom-instructions');
+	await actions.press('Space');
+	await rows.first().getByText('Instructions', { exact: true }).click();
+	await first;
+	await rows.last().getByRole('button', { name: 'More actions' }).click();
+	await rows.last().getByText('Instructions', { exact: true }).click();
+	await expect(page.locator('.instructions-text')).toHaveText('Instructions for b');
+	const late = page.waitForResponse('**/a/custom-instructions');
+	release();
+	await (await late).finished();
+	await expect(page.locator('.instructions-text')).toHaveText('Instructions for b');
+});
+
+test('collection search keeps the latest result after a slow response', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	await mockAdminEndpoints(page);
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	await page.route('**/api/corpora/admin*', async (r) => {
+		const name = new URL(r.request().url()).searchParams.get('search');
+		if (name === 'old') await gate;
+		await r.fulfill({
+			json: {
+				content: name
+					? [
+							{
+								id: name,
+								name,
+								enabled: true,
+								fileCount: 0,
+								totalSizeBytes: 0,
+								updatedAt: new Date().toISOString()
+							}
+						]
+					: [],
+				totalPages: 1,
+				number: 0
+			}
+		});
+	});
+	await goToAdminAndExpand(page, 'Knowledge Base');
+	const field = page.getByPlaceholder('Search collections...');
+	const slow = page.waitForRequest(/corpora.*search=old/);
+	await field.fill('old');
+	await slow;
+	await field.fill('new');
+	await expect(page.locator('.kb-card-name')).toHaveText('new');
+	const late = page.waitForResponse(/corpora.*search=old/);
+	release();
+	await (await late).finished();
+	await expect(page.locator('.kb-card-name')).toHaveText('new');
+	for (const width of [320, 360, 390]) {
+		await page.setViewportSize({ width, height: 720 });
+		const overflow = await page
+			.locator('.kb-card,.kb-card-body,.kb-card-header,.kb-card-meta,.kb-card-actions')
+			.evaluateAll((nodes) =>
+				nodes.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className)
+			);
+		expect(overflow).toEqual([]);
+	}
+});
+
+test('sharing conflicts preserve input and apply only the latest reviewed revision', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page, false, 'ADMIN');
+	await mockAdminEndpoints(page);
+	let revision = 4;
+	const submitted: number[] = [];
+	await page.route('**/api/admin/sharing', (route) => {
+		const policy = {
+			shareEnabled: true,
+			operatorEnabled: true,
+			revision,
+			defaultHours: revision * 10
+		};
+		if (route.request().method() === 'GET') return route.fulfill({ json: policy });
+		const draft = route.request().postDataJSON();
+		submitted.push(draft.revision);
+		if (submitted.length < 3) {
+			revision++;
+			return route.fulfill({ status: 409, json: { message: 'Sharing settings changed.' } });
+		}
+		return route.fulfill({ json: { ...policy, ...draft, revision: revision + 1 } });
+	});
+	await goToAdminAndExpand(page, 'Public sharing');
+	const hours = page.getByLabel('Default lifetime (hours)');
+	await hours.fill('72');
+	await page.getByRole('button', { name: 'Save sharing settings' }).click();
+	for (const current of [50, 60]) {
+		await expect(
+			page.getByText('Server settings · Sharing on · ' + current + ' hours')
+		).toBeVisible();
+		await expect(hours).toHaveValue('72');
+		await page.getByRole('button', { name: 'Review changes' }).click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog).toContainText(current + ' hours');
+		await dialog.getByRole('button', { name: 'Apply changes' }).click();
+	}
+	await expect(page.getByText('Sharing settings saved.')).toBeVisible();
+	expect(submitted).toEqual([4, 5, 6]);
 });

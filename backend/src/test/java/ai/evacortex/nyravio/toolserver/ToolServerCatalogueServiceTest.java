@@ -92,7 +92,7 @@ class ToolServerCatalogueServiceTest {
     @Test
     void missingCredentialProtectionRejectsTheWriteWithoutStoringSecrets() {
         var catalogue = new ToolServerCatalogueService(adminConfigService, objectMapper, properties,
-                new McpCredentialCipher(""));
+                new McpCredentialCipher(""), null);
         var auth = new ToolServerAuth(ai.evacortex.nyravio.llm.AuthStrategy.BEARER_TOKEN, "sensitive", null);
         var connection = new ToolServerConnection("id", "Test", ToolServerProtocol.STRUCTURED,
                 "https://example.org", auth, false, null, null, null, null, null, null, null, null);
@@ -242,5 +242,17 @@ class ToolServerCatalogueServiceTest {
         List<ToolServerConnection> result = service.getCatalogue();
 
         assertThat(result).isEmpty();
+    }
+
+    @Test
+    void staleCheckCannotReplaceNewerEvidence() {
+        var now = java.time.Instant.now();
+        var before = new ToolServerConnection("id", "Test", ToolServerProtocol.STRUCTURED,
+                "http://localhost", null, true, null, null, null, now, now, "admin", null, null, 7);
+        var after = ToolServerCatalogueService.checked(before, before, HealthStatus.HEALTHY, now);
+        assertThat(after.credentialVersion()).isEqualTo(7);
+        assertThatThrownBy(() -> ToolServerCatalogueService.checked(
+                after, before, HealthStatus.UNREACHABLE, now.plusSeconds(1)))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
     }
 }

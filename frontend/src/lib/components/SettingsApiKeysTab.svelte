@@ -251,6 +251,7 @@
 	}
 
 	.key-value {
+		min-width: 0;
 		flex: 1;
 		font-size: var(--font-size-xs);
 		background: var(--color-surface);
@@ -306,6 +307,7 @@
 	}
 
 	.key-actions {
+		flex-wrap: wrap;
 		display: flex;
 		gap: var(--space-2);
 		margin-top: var(--space-1);
@@ -313,11 +315,16 @@
 
 	.key-generate {
 		display: flex;
-		flex-direction: column;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		padding-top: var(--space-4);
+		border-top: 1px solid var(--color-border-subtle);
 		gap: var(--space-4);
 	}
 
 	.field-group {
+		min-width: 0;
+		flex: 0 1 14rem;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
@@ -331,14 +338,16 @@
 
 	.field-select,
 	.field-input {
-		height: var(--space-10);
+		height: var(--space-9);
 		padding: 0 var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
 		background: var(--color-surface);
 		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
-		max-width: 280px;
+		min-width: 0;
+		width: 100%;
+		max-width: 16rem;
 	}
 
 	.field-select:focus,

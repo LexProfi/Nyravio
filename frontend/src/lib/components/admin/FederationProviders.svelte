@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import RowActions from './RowActions.svelte';
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let baseline = $state('');
 	function snapshot() {
@@ -80,7 +81,7 @@
 	let formEmailAttr = $state('');
 	let formDisplayNameAttr = $state('');
 	let formRoleAttr = $state('');
-	let formDefaultRole = $state('');
+	let formDefaultRole = $state('USER');
 	let formJitProvisioning = $state(false);
 
 	let deleteTargetId = $state<string | null>(null);
@@ -121,7 +122,7 @@
 		formEmailAttr = '';
 		formDisplayNameAttr = '';
 		formRoleAttr = '';
-		formDefaultRole = '';
+		formDefaultRole = 'USER';
 		formJitProvisioning = false;
 	}
 
@@ -148,7 +149,7 @@
 		formEmailAttr = provider.emailAttribute ?? '';
 		formDisplayNameAttr = provider.displayNameAttribute ?? '';
 		formRoleAttr = provider.roleAttribute ?? '';
-		formDefaultRole = provider.defaultRole ?? '';
+		formDefaultRole = provider.defaultRole ?? 'USER';
 		formJitProvisioning = provider.jitProvisioning;
 		baseline = snapshot();
 		showForm = true;
@@ -265,9 +266,9 @@
 		{#if providers.length === 0}
 			<p class="empty-text">No federation providers configured.</p>
 		{:else}
-			<div class="provider-list">
+			<div class="provider-list catalog-list">
 				{#each providers as provider (provider.id)}
-					<div class="provider-card">
+					<div class="provider-card catalog-row">
 						<div class="provider-header">
 							<div class="provider-info">
 								<span class="provider-name">{provider.providerName}</span>
@@ -290,15 +291,14 @@
 								<span class="meta-item">Client: {provider.clientId}</span>
 							{/if}
 						</div>
-						<div class="provider-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(provider)}
-								>Edit</button
-							>
-							<button
-								type="button"
-								class="action-link destructive"
-								onclick={() => confirmDelete(provider)}>Delete</button
-							>
+						<div class="provider-actions catalog-actions">
+							<RowActions edit={() => openEdit(provider)}>
+								<button
+									type="button"
+									class="action-link destructive"
+									onclick={() => confirmDelete(provider)}>Delete</button
+								>
+							</RowActions>
 						</div>
 					</div>
 				{/each}
@@ -457,13 +457,9 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-default-role">Default role</label>
-							<input
-								id="fed-default-role"
-								type="text"
-								class="form-input"
-								bind:value={formDefaultRole}
-								placeholder="USER"
-							/>
+							<select id="fed-default-role" class="form-input" bind:value={formDefaultRole}
+								><option value="USER">User</option><option value="ADMIN">Admin</option></select
+							>
 						</div>
 						<div class="form-row form-row-check">
 							<label class="form-label">
@@ -540,21 +536,6 @@
 		margin: 0;
 	}
 
-	.provider-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-
-	.provider-card {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		padding: var(--space-3);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
 	.provider-header {
 		display: flex;
 		align-items: center;
@@ -602,12 +583,6 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.provider-actions {
-		display: flex;
-		gap: var(--space-3);
-		padding-top: var(--space-1);
 	}
 
 	.action-link {

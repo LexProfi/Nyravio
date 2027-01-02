@@ -929,7 +929,7 @@ base(
 		await button(page, 'Settings').click();
 		await page.getByRole('tab', { name: 'Admin' }).click();
 		const card = page.locator('.model-card').filter({ hasText: 'Bound model' });
-		await card.getByText('Edit').click();
+		await card.getByRole('button', { name: 'Edit', exact: true }).click();
 		const binding = page.locator('#m-provider');
 		await expect(binding).toHaveValue(String(a));
 		await expect(binding.locator('option:checked')).toBeDisabled();

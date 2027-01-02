@@ -107,7 +107,7 @@ public class UserAdminService {
             return userRepository.searchDirectory(tenantId, query.strip().toLowerCase(java.util.Locale.ROOT),
                     PageRequest.of(page, size, Sort.by("displayName", "id"))).map(UserAdminResponse::from);
         }
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt", "id").descending());
         return userRepository.findAllByTenantId(tenantId, pageable)
                 .map(UserAdminResponse::from);
     }

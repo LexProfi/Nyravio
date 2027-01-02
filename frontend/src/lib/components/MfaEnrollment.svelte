@@ -242,7 +242,7 @@
 		<div class="mfa-status">
 			<div class="status-row">
 				<div class="status-info">
-					<span class="status-label">Two-factor authentication</span>
+					<span class="status-label">Status</span>
 					<span class="status-value" class:status-enabled={mfaEnabled}>
 						{mfaEnabled ? 'Enabled' : 'Disabled'}
 					</span>
@@ -481,6 +481,7 @@
 	}
 
 	.status-value {
+		white-space: nowrap;
 		font-size: var(--font-size-xs);
 		padding: var(--space-0_5) var(--space-2);
 		border-radius: var(--radius-full);
@@ -719,7 +720,7 @@
 
 	.codes-grid {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(12rem, 45%)), 1fr));
 		gap: var(--space-2);
 		padding: var(--space-4);
 		background: var(--color-surface);
@@ -768,5 +769,13 @@
 	.codes-confirm-text {
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
+	}
+	.status-row,
+	.mfa-actions,
+	.devices-header,
+	.device-row,
+	.codes-actions,
+	.enroll-actions {
+		flex-wrap: wrap;
 	}
 </style>

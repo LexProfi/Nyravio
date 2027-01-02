@@ -21,7 +21,6 @@ import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -69,7 +68,7 @@ public class ToolServerAdminService {
             ToolServerRequest request) {
 
         List<ToolServerConnection> catalogue =
-                new ArrayList<>(catalogueService.getCatalogue());
+                catalogueService.lockCatalogue();
         String displayName = validatedDisplayName(request.displayName(),
                 catalogue, null);
         Instant now = Instant.now();
@@ -107,7 +106,7 @@ public class ToolServerAdminService {
             String serverId, ToolServerRequest request) {
 
         List<ToolServerConnection> catalogue =
-                new ArrayList<>(catalogueService.getCatalogue());
+                catalogueService.lockCatalogue();
         int index = findIndex(catalogue, serverId);
 
         ToolServerConnection existing = catalogue.get(index);
@@ -125,6 +124,12 @@ public class ToolServerAdminService {
                         && requestedAuth.credential() == null
                     ? existing.auth()
                     : requestedAuth;
+        if (retainedAuth == existing.auth() && retainedAuth.credential() != null
+                && (!existing.endpoint().equals(request.endpoint())
+                || existing.protocol() != request.protocol()
+                || !java.util.Objects.equals(retainedAuth.headerName(), request.authHeaderName()))) {
+            throw new IllegalArgumentException("Enter a new credential for the changed destination");
+        }
         ToolServerConnection updated = new ToolServerConnection(
                 existing.id(),
                 displayName,
@@ -137,8 +142,7 @@ public class ToolServerAdminService {
                 request.accessGroups(),
                 existing.createdAt(),
                 now, userId,
-                existing.healthStatus(),
-                existing.lastHealthCheck());
+                HealthStatus.UNKNOWN, null, existing.credentialVersion() + 1);
 
         catalogue.set(index, updated);
         catalogueService.saveCatalogue(catalogue, userId);
@@ -162,7 +166,7 @@ public class ToolServerAdminService {
             String tenantId, String userId, String serverId) {
 
         List<ToolServerConnection> catalogue =
-                new ArrayList<>(catalogueService.getCatalogue());
+                catalogueService.lockCatalogue();
         int index = findIndex(catalogue, serverId);
 
         catalogue.remove(index);
@@ -273,10 +277,7 @@ public class ToolServerAdminService {
     public HealthCheckResponse checkHealth(
             String tenantId, String userId, String serverId) {
 
-        List<ToolServerConnection> catalogue =
-                new ArrayList<>(catalogueService.getCatalogue());
-        int index = findIndex(catalogue, serverId);
-        ToolServerConnection conn = catalogue.get(index);
+        ToolServerConnection conn = getServer(serverId);
 
         McpClient client = clientCache.createClient(conn);
         Instant start = Instant.now();
@@ -300,15 +301,7 @@ public class ToolServerAdminService {
                 Instant.now()).toMillis();
         Instant checkedAt = Instant.now();
 
-        ToolServerConnection updated = new ToolServerConnection(
-                conn.id(), conn.displayName(), conn.protocol(),
-                conn.endpoint(), conn.auth(), conn.enabled(),
-                conn.description(), conn.writeActionDefault(),
-                conn.accessGroups(), conn.createdAt(),
-                conn.updatedAt(), conn.lastModifiedBy(),
-                newStatus, checkedAt);
-        catalogue.set(index, updated);
-        catalogueService.saveCatalogue(catalogue, userId);
+        catalogueService.recordHealth(conn, newStatus, checkedAt, userId);
 
         auditService.record(AuditEntry.builder(tenantId,
                         AuditAction.TOOL_SERVER_HEALTH_CHECKED,

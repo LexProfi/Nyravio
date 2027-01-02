@@ -67,7 +67,15 @@
 	let destination = $state('');
 	let outputFormat = $state('png');
 	let callTimeoutSeconds = $state(String(DEFAULTS.callTimeoutSeconds));
-	let providers = $state<ProviderConnectionResponse[]>([]);
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	import ChoiceList from './ChoiceList.svelte';
+	let { catalogs }: { catalogs?: AdminCatalogs } = $props();
+	let standalone = $state<ProviderConnectionResponse[]>([]);
+	const providers = $derived((catalogs?.providers.items ?? standalone).filter(compatible));
+	$effect(() => {
+		void selected;
+		resetDiscovery();
+	});
 	let providerConnectionId = $state('');
 	const selected = $derived(
 		providers.find(
@@ -197,7 +205,8 @@
 		loading = true;
 		loadError = '';
 		try {
-			providers = (await adminApi.listLlmProviders()).filter(compatible);
+			if (catalogs) await catalogs.providers.ensure();
+			else standalone = await adminApi.listLlmProviders();
 			const entry = await adminApi.getConfig<ImageGenerationConfig>(CONFIG_KEY);
 			version = entry.version ?? 'absent';
 			applyValues(entry.value);
@@ -371,7 +380,11 @@
 									: ' (disabled)'}</option
 							>
 						{/each}
-					</select>
+					</select>{#if catalogs?.providers.error}<p role="alert">Unable to load connections.</p>
+						<Button size="sm" onclick={() => catalogs?.providers.load()}>Retry connections</Button
+						>{:else if providerConnectionId && !selected}<p role="alert">
+							Connection changed or unavailable. Select the destination again.
+						</p>{/if}
 					{#if selected?.enabled}<p class="form-hint" style="overflow-wrap:anywhere">
 							Prompt destination · {endpoint(selected.baseUrl)}
 						</p>
@@ -482,29 +495,25 @@
 				<h4 class="form-section-title">Image defaults</h4>
 
 				<div class="form-row">
-					<label class="form-label" for="ig-allowed-sizes">Allowed sizes</label>
-					<input
-						id="ig-allowed-sizes"
-						class="form-input"
-						type="text"
-						placeholder="1024x1024, 1024x1536, 1536x1024"
+					<ChoiceList
+						label="Allowed sizes"
+						options={DEFAULTS.allowedSizes!}
 						bind:value={allowedSizesText}
+						onchange={(items) => {
+							if (!items.includes(defaultSize)) defaultSize = items[0] ?? '';
+						}}
 					/>
-					<p class="form-hint">
-						Choose from 1024x1024, 1024x1536 and 1536x1024. Separate sizes with commas.
-					</p>
 				</div>
 
 				<div class="form-row-triple">
 					<div class="form-row">
 						<label class="form-label" for="ig-default-size">Default size</label>
-						<input
-							id="ig-default-size"
-							class="form-input"
-							type="text"
-							placeholder="1024x1024"
-							bind:value={defaultSize}
-						/>
+						<select id="ig-default-size" class="form-input" bind:value={defaultSize}>
+							{#each allowedSizesText
+								.split(',')
+								.map((x) => x.trim())
+								.filter(Boolean) as size (size)}<option value={size}>{size}</option>{/each}</select
+						>
 					</div>
 
 					<div class="form-row">

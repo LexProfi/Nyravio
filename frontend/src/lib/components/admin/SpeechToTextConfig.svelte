@@ -61,7 +61,15 @@
 	let whisperEndpoint = $state(DEFAULTS.whisperEndpoint!);
 	let callTimeoutSeconds = $state(String(DEFAULTS.callTimeoutSeconds));
 
-	let providers = $state<ProviderConnectionResponse[]>([]);
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	import ChoiceList from './ChoiceList.svelte';
+	let { catalogs }: { catalogs?: AdminCatalogs } = $props();
+	let standalone = $state<ProviderConnectionResponse[]>([]);
+	const providers = $derived((catalogs?.providers.items ?? standalone).filter(compatible));
+	$effect(() => {
+		void selected;
+		resetDiscovery();
+	});
 	let providerConnectionId = $state('');
 	const selected = $derived(
 		providers.find(
@@ -168,7 +176,8 @@
 		loading = true;
 		loadError = '';
 		try {
-			providers = (await adminApi.listLlmProviders()).filter(compatible);
+			if (catalogs) await catalogs.providers.ensure();
+			else standalone = await adminApi.listLlmProviders();
 			const entry = await adminApi.getConfig<SpeechToTextConfig>(CONFIG_KEY);
 			version = entry.version ?? 'absent';
 			applyValues(entry.value);
@@ -311,7 +320,11 @@
 									: ' (disabled)'}</option
 							>
 						{/each}
-					</select>
+					</select>{#if catalogs?.providers.error}<p role="alert">Unable to load connections.</p>
+						<Button size="sm" onclick={() => catalogs?.providers.load()}>Retry connections</Button
+						>{:else if providerConnectionId && !selected}<p role="alert">
+							Connection changed or unavailable. Select the destination again.
+						</p>{/if}
 					{#if selected}
 						<p class="form-hint" style="overflow-wrap:anywhere">
 							Audio destination · {endpoint(selected.baseUrl)}
@@ -371,15 +384,13 @@
 				</div>
 
 				<div class="form-row">
-					<label class="form-label" for="stt-formats">Allowed formats</label>
-					<input
-						id="stt-formats"
-						class="form-input"
-						type="text"
-						placeholder="webm, mp3, wav, m4a, ogg"
+					<ChoiceList
+						label="Allowed formats"
+						options={DEFAULTS.allowedFormats!}
 						bind:value={allowedFormatsText}
-					/>
-					<p class="form-hint">Comma-separated list of allowed audio file extensions.</p>
+					/>{#if !/(webm|ogg|mp4)/i.test(allowedFormatsText)}<p class="form-hint">
+							Browser recording may be unavailable. Enable WebM, Ogg or MP4 for compatible browsers.
+						</p>{/if}
 				</div>
 			</div>
 

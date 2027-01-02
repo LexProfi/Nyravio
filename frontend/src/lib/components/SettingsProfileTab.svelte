@@ -299,7 +299,7 @@
 	.settings-section {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-5);
+		gap: 0;
 	}
 
 	.section-title {
@@ -313,10 +313,12 @@
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
 		margin: 0;
-		margin-top: calc(-1 * var(--space-3));
+		margin-block: var(--space-1) var(--space-3);
 	}
 
 	.field-group {
+		padding-block: var(--space-3);
+		border-top: 1px solid var(--color-border-subtle);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
@@ -335,6 +337,7 @@
 	}
 
 	.field-input {
+		min-width: 0;
 		flex: 1;
 		height: var(--space-10);
 		padding: 0 var(--space-3);
@@ -363,8 +366,8 @@
 	}
 
 	.avatar-preview {
-		width: 64px;
-		height: 64px;
+		width: 3rem;
+		height: 3rem;
 		border-radius: var(--radius-full);
 		background: var(--color-accent-subtle-bg);
 		display: flex;
@@ -388,6 +391,8 @@
 	}
 
 	.avatar-actions {
+		position: relative;
+		flex-wrap: wrap;
 		display: flex;
 		gap: var(--space-2);
 		align-items: center;
@@ -431,5 +436,19 @@
 
 	.mfa-disabled {
 		color: var(--color-text-tertiary);
+	}
+	.field-row {
+		max-width: 32rem;
+	}
+	@container (min-width:36rem) {
+		.field-group {
+			display: grid;
+			grid-template-columns: 30% minmax(0, 1fr);
+			column-gap: var(--space-6);
+			align-items: center;
+		}
+		.field-hint {
+			grid-column: 2;
+		}
 	}
 </style>

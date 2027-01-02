@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import Description from './Description.svelte';
 	import { modalFocus } from '#lib/components/modal-focus.ts';
 	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -47,11 +48,18 @@
 		loadList();
 	});
 
+	import { authService } from '#lib/auth/service.svelte.ts';
+	const session = authService.createSessionGuard();
+	let revision = 0;
 	onDestroy(() => {
+		revision++;
 		clearTimeout(searchTimeout);
 	});
 
 	async function loadList(page = 0) {
+		clearTimeout(searchTimeout);
+		const request = ++revision;
+		const current = () => request === revision && session.isValid();
 		loading = true;
 		error = '';
 		try {
@@ -60,17 +68,19 @@
 				size: pageSize,
 				search: searchInput || undefined
 			});
+			if (!current()) return;
 			corpora = result.content;
 			totalPages = result.totalPages;
 			currentPage = result.number;
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load collections';
+			if (current()) error = err instanceof Error ? err.message : 'Failed to load collections';
 		} finally {
-			loading = false;
+			if (current()) loading = false;
 		}
 	}
 
 	function handleSearch() {
+		revision++;
 		clearTimeout(searchTimeout);
 		searchTimeout = setTimeout(() => {
 			loadList(0);
@@ -216,7 +226,7 @@
 							</span>
 						</div>
 						{#if corpus.description}
-							<p class="kb-card-description">{corpus.description}</p>
+							<p class="kb-card-description"><Description text={corpus.description} /></p>
 						{/if}
 						<div class="kb-card-meta">
 							<span>{corpus.fileCount} {corpus.fileCount === 1 ? 'file' : 'files'}</span>
@@ -313,7 +323,7 @@
 			if (!saving) closeForm();
 		}}
 	>
-		<h3 id="kb-form-title" class="kb-dialog-title">New organization collection</h3>
+		<h3 id="kb-form-title" class="kb-dialog-title form-title">New organization collection</h3>
 		<form
 			onsubmit={(e) => {
 				e.preventDefault();
@@ -345,7 +355,7 @@
 					bind:value={formDescription}
 					disabled={saving}></textarea>
 			</div>
-			<div class="kb-form-actions">
+			<div class="kb-form-actions form-actions">
 				<Button variant="secondary" size="sm" type="button" onclick={closeForm} disabled={saving}
 					>Cancel</Button
 				>
@@ -459,32 +469,23 @@
 		margin: 0;
 	}
 
-	.kb-list {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
 	.kb-card {
 		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
 		gap: var(--space-3);
-		padding: var(--space-3) var(--space-4);
-		background: var(--color-surface);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-md);
-		transition: border-color var(--duration-fast) var(--ease-out);
+		padding: var(--space-3) var(--space-2);
+		border-bottom: 1px solid var(--color-border-subtle);
 	}
-
 	.kb-card:hover {
-		border-color: var(--color-border-default);
+		background: var(--color-state-hover-bg);
 	}
-
 	.kb-card-disabled {
 		opacity: 0.6;
 	}
 
 	.kb-card-body {
-		flex: 1;
+		flex: 1 1 min(100%, 13rem);
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
@@ -493,6 +494,7 @@
 
 	.kb-card-header {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 	}
@@ -501,9 +503,7 @@
 		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-primary);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.kb-card-badge {
@@ -529,13 +529,12 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 		margin: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.kb-card-meta {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-1);
 		font-size: var(--font-size-xs);
@@ -548,9 +547,10 @@
 
 	.kb-card-actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-1);
-		flex-shrink: 0;
+		max-width: 100%;
 	}
 
 	.kb-toggle {
@@ -648,7 +648,6 @@
 		inset: 0;
 		background-color: var(--color-overlay);
 		z-index: var(--z-modal);
-		backdrop-filter: blur(var(--blur-sm));
 	}
 
 	.kb-dialog {
@@ -660,10 +659,11 @@
 		transform: translate(-50%, -50%);
 		width: calc(100% - var(--space-8));
 		max-width: 440px;
-		background: var(--color-surface-elevated);
+		background: var(--color-surface);
+		border: 1px solid var(--color-border-subtle);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-lg);
-		padding: var(--space-5);
+		padding: var(--space-4);
 		z-index: calc(var(--z-modal) + 1);
 		display: flex;
 		flex-direction: column;
@@ -690,7 +690,7 @@
 	}
 
 	.kb-form-label {
-		font-size: var(--font-size-sm);
+		font-size: var(--font-size-xs);
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-secondary);
 	}
@@ -700,7 +700,7 @@
 		padding: 0 var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
-		background: var(--color-surface);
+		background: var(--color-surface-elevated);
 		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
 	}
@@ -720,7 +720,7 @@
 		padding: var(--space-2_5) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
-		background: var(--color-surface);
+		background: var(--color-surface-elevated);
 		font-size: var(--font-size-sm);
 		color: var(--color-text-primary);
 		resize: vertical;
