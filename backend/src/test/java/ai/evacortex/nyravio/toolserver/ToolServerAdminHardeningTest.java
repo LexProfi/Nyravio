@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,7 @@ class ToolServerAdminHardeningTest {
 
     @Test
     void sharedServerCannotImpersonatePersonalToolNamespace() {
-        when(catalogue.getCatalogue()).thenReturn(List.of());
+        when(catalogue.lockCatalogue()).thenReturn(new ArrayList<>());
         assertThatThrownBy(() -> service.createServer(
                 "test-tenant", "admin", request("personal::finance", AuthStrategy.NONE)))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -49,8 +50,8 @@ class ToolServerAdminHardeningTest {
 
     @Test
     void duplicateNamesAreRejectedCaseInsensitively() {
-        when(catalogue.getCatalogue()).thenReturn(List.of(
-                existing("Finance", AuthStrategy.NONE, null)));
+        when(catalogue.lockCatalogue()).thenReturn(new ArrayList<>(List.of(
+                existing("Finance", AuthStrategy.NONE, null))));
         assertThatThrownBy(() -> service.createServer(
                 "test-tenant", "admin", request(" finance ", AuthStrategy.NONE)))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -59,8 +60,8 @@ class ToolServerAdminHardeningTest {
 
     @Test
     void switchingAuthenticationOffClearsSavedSecret() {
-        when(catalogue.getCatalogue()).thenReturn(List.of(
-                existing("finance", AuthStrategy.BEARER_TOKEN, "super-secret")));
+        when(catalogue.lockCatalogue()).thenReturn(new ArrayList<>(List.of(
+                existing("finance", AuthStrategy.BEARER_TOKEN, "super-secret"))));
         ToolServerConnection updated = service.updateServer(
                 "test-tenant", "admin", "server-id",
                 request("finance", AuthStrategy.NONE));
@@ -71,11 +72,34 @@ class ToolServerAdminHardeningTest {
 
     @Test
     void emptyCredentialOnSameAuthModeDoesNotEraseSecret() {
-        when(catalogue.getCatalogue()).thenReturn(List.of(
-                existing("finance", AuthStrategy.BEARER_TOKEN, "super-secret")));
+        when(catalogue.lockCatalogue()).thenReturn(new ArrayList<>(List.of(
+                existing("finance", AuthStrategy.BEARER_TOKEN, "super-secret"))));
         ToolServerConnection updated = service.updateServer(
                 "test-tenant", "admin", "server-id",
                 request("finance", AuthStrategy.BEARER_TOKEN));
         assertThat(updated.auth().credential()).isEqualTo("super-secret");
+    }
+
+    @Test
+    void changingDestinationCannotRetainCredential() {
+        when(catalogue.lockCatalogue()).thenReturn(new ArrayList<>(List.of(
+                existing("finance", AuthStrategy.BEARER_TOKEN, "test-credential"))));
+        var changed = new ToolServerRequest("finance", ToolServerProtocol.STRUCTURED,
+                "https://other.example.org/mcp", AuthStrategy.BEARER_TOKEN, null, null,
+                true, null, WriteActionDefault.REQUIRE_CONFIRMATION, List.of());
+        assertThatThrownBy(() -> service.updateServer("tenant", "admin", "server-id", changed))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("new credential");
+        verify(catalogue, never()).saveCatalogue(any(), anyString());
+    }
+
+    @Test
+    void healthProbeSeparatesNetworkFromCatalogueTransaction() throws Exception {
+        var transactions = new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource();
+        var probe = ToolServerAdminService.class.getMethod("checkHealth", String.class, String.class, String.class);
+        var merge = ToolServerCatalogueService.class.getMethod("recordHealth", ToolServerConnection.class,
+                HealthStatus.class, Instant.class, String.class);
+        assertThat(transactions.getTransactionAttribute(probe, ToolServerAdminService.class)).isNull();
+        assertThat(transactions.getTransactionAttribute(merge, ToolServerCatalogueService.class)).isNotNull();
     }
 }
